@@ -1,17 +1,14 @@
 #include "MR4A08BUYS45.hpp"
-
-volatile XDMAC_TRANSFER_EVENT MRAM::lastTransferStatus = XDMAC_TRANSFER_NONE;
-volatile bool MRAM::transferPending = false;
+#include "definitions.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <cstring>
 
 bool MRAM::isAddressRangeValid(uint32_t startAddress, size_t size) const {
-    if (startAddress > MaxWriteableAddress ||
-        size > MaxWriteableAddress ||
-        (startAddress + size - 1) > MaxWriteableAddress) {
-        return false;
-    }
-
-    const uint32_t endAddress = moduleBaseAddress | (startAddress + size - 1);
-    return endAddress <= moduleEndAddress;
+    return isStartAddressValid(startAddress)
+        && isSizeValid(size)
+        && isEndAddressValid(startAddress, size)
+        && isWithinChipSelectWindow(startAddress, size);
 }
 
 MRAMError MRAM::startCopyFromRAM(void *dest, const void *src, size_t count) {
@@ -24,11 +21,19 @@ MRAMError MRAM::startCopyFromRAM(void *dest, const void *src, size_t count) {
         return MRAMError::ADDRESS_OUT_OF_BOUNDS;
     }
 
-    if (transferPending) {
+    // Check-and-claim must be atomic, otherwise two callers can both see
+    // transferPending == false and start overlapping transfers.
+    taskENTER_CRITICAL();
+    const bool alreadyPending = transferPending;
+    if (!alreadyPending) {
+        transferPending = true;
+    }
+    taskEXIT_CRITICAL();
+
+    if (alreadyPending) {
         return MRAMError::DMA_IN_PROGRESS;
     }
 
-    transferPending = true;
     const bool started = XDMAC_ChannelTransfer(DmaChannel, src, dest, count);
     if (!started) {
         transferPending = false;
@@ -50,22 +55,13 @@ MRAMError MRAM::checkDMACompletion() {
 
 MRAMError MRAM::isMRAMAlive() {
     // Direct, non-DMA access
-    uint8_t readId[CustomIDSize] = {};
+    etl::array<uint8_t, CustomIDSize> readId = {};
     for (size_t i = 0; i < CustomIDSize; i++) {
         uint32_t address = moduleBaseAddress | (CustomMRAMIDAddress + i);
         readId[i] = smcReadByte(address);
     }
 
-    auto matches = [&readId]() -> bool {
-        for (size_t i = 0; i < CustomIDSize; i++) {
-            if (readId[i] != CustomID[i]) {
-                return false;
-            }
-        }
-        return true;
-    };
-
-    if (matches()) {
+    if (std::memcmp(readId.data(), CustomID.data(), CustomIDSize) == 0) {
         return MRAMError::READY;
     }
 
@@ -76,26 +72,52 @@ MRAMError MRAM::isMRAMAlive() {
         readId[i] = smcReadByte(address);
     }
 
-    return matches() ? MRAMError::READY : MRAMError::NOT_READY;
+    return (std::memcmp(readId.data(), CustomID.data(), CustomIDSize) == 0)
+               ? MRAMError::READY
+               : MRAMError::NOT_READY;
 }
 
 namespace {
-    constexpr uint32_t SmcPeripheralClockHz = 150'000'000;
+    constexpr uint64_t NanosecondsPerSecond = 1'000'000'000ULL;
 
-    constexpr uint32_t nsToCycles(uint32_t nanoseconds) {
+    /**
+     * Computes MCK, which clocks the SMC, from the processor clock and the
+     * divider currently programmed in PMC_MCKR.MDIV.
+     * @note Must be called after CLK_Initialize().
+     */
+    uint32_t masterClockHz() {
+        switch ((PMC_REGS->PMC_MCKR & PMC_MCKR_MDIV_Msk) >> PMC_MCKR_MDIV_Pos) {
+            case PMC_MCKR_MDIV_PCK_DIV2_Val:
+                return CPU_CLOCK_FREQUENCY / 2;
+            case PMC_MCKR_MDIV_PCK_DIV3_Val:
+                return CPU_CLOCK_FREQUENCY / 3;
+            case PMC_MCKR_MDIV_PCK_DIV4_Val:
+                return CPU_CLOCK_FREQUENCY / 4;
+            default: // PMC_MCKR_MDIV_EQ_PCK_Val
+                return CPU_CLOCK_FREQUENCY;
+        }
+    }
+
+    /**
+     * Converts a duration to clock cycles, rounding up so that timings never
+     * fall below the datasheet minimum.
+     */
+    constexpr uint32_t nsToCycles(uint32_t nanoseconds, uint32_t clockHz) {
         return static_cast<uint32_t>(
-            (static_cast<uint64_t>(nanoseconds) * SmcPeripheralClockHz + 999'999'999ULL)
-            / 1'000'000'000ULL);
+            (static_cast<uint64_t>(nanoseconds) * clockHz + NanosecondsPerSecond - 1)
+            / NanosecondsPerSecond);
     }
 }
 
 void MRAM::configureSmcTiming() {
+    const uint32_t smcClockHz = masterClockHz();
+
     // MR4A08BUYS45 datasheet: Table 11 (read), Table 12 (write, W-controlled).
-    constexpr uint32_t readCycle  = nsToCycles(45); // t_AVAV (read cycle time)
-    constexpr uint32_t writeCycle = nsToCycles(45); // t_AVAV (write cycle time)
-    constexpr uint32_t writePulse = nsToCycles(15); // t_WLWH (write pulse width)
-    constexpr uint32_t writeHold  = nsToCycles(12); // t_WHAX (write recovery time)
-    constexpr uint32_t writeSetup =
+    const uint32_t readCycle = nsToCycles(45, smcClockHz); // t_AVAV (read cycle time)
+    const uint32_t writeCycle = nsToCycles(45, smcClockHz); // t_AVAV (write cycle time)
+    const uint32_t writePulse = nsToCycles(15, smcClockHz); // t_WLWH (write pulse width)
+    const uint32_t writeHold = nsToCycles(12, smcClockHz); // t_WHAX (write recovery time)
+    const uint32_t writeSetup =
         (writeCycle > writePulse + writeHold) ? (writeCycle - writePulse - writeHold) : 1;
 
     const uint32_t setupReg =
@@ -127,13 +149,12 @@ void MRAM::configureSmcTiming() {
     SMC_REGS->SMC_CS_NUMBER[chipSelectNumber].SMC_CYCLE = cycleReg;
     // SMC_MODE last: writing it triggers SMC's "reload configuration wait
     // state", which is how the new setup/pulse/cycle values take effect.
-    SMC_REGS->SMC_CS_NUMBER[chipSelectNumber].SMC_MODE  = modeReg;
+    SMC_REGS->SMC_CS_NUMBER[chipSelectNumber].SMC_MODE = modeReg;
 }
 
 void MRAM::configureDmaChannel() {
     XDMAC_ChannelCallbackRegister(DmaChannel,
-        [](const XDMAC_TRANSFER_EVENT status, uintptr_t context) -> void {
-            (void)context;
+        [](const XDMAC_TRANSFER_EVENT status, uintptr_t) -> void {
             lastTransferStatus = status;
             transferPending = false;
         },
