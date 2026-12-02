@@ -8,7 +8,7 @@
 
 enum class LCLError : uint8_t {
     TIMEOUT,
-    OUT_OF_BOUNDS
+    OUT_OF_BOUNDS,
 };
 
 /**
