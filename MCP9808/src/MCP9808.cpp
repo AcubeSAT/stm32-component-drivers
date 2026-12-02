@@ -2,19 +2,19 @@
 #include "HAL_I2C.hpp"
 
 MCP9808::Error MCP9808::write(etl::span<uint8_t> data) {
-    return convertI2cError(HAL_I2C::writeRegister<PeripheralNumber>(I2CBaseAddress, data));
+    return convertI2cError(HAL_I2C::writeRegister<PeripheralNumber>(I2CBusAddress, data));
 }
 
 MCP9808::Error MCP9808::read(etl::span<uint8_t> i2cData) {
-    return convertI2cError(HAL_I2C::readRegister<PeripheralNumber>(I2CBaseAddress, i2cData));
+    return convertI2cError(HAL_I2C::readRegister<PeripheralNumber>(I2CBusAddress, i2cData));
 };
 
 MCP9808::Error MCP9808::writeReadRaw(Register address, etl::span<uint8_t> i2cData) {
     etl::array<uint8_t, 1> data{static_cast<uint8_t>(address)};
-    return convertI2cError(HAL_I2C::writeReadRegister<PeripheralNumber>(I2CBaseAddress, data, i2cData));
+    return convertI2cError(HAL_I2C::writeReadRegister<PeripheralNumber>(I2CBusAddress, data, i2cData));
 }
 
-MCP9808::Error MCP9808::writeRead(Register address, etl::array<uint8_t, 2> i2cData) {
+MCP9808::Error MCP9808::writeRead(Register address, etl::array<uint8_t, 2>& i2cData) {
     if (auto error = writeReadRaw(address, i2cData); error != Error::NONE) {
         return error;
     }
@@ -73,10 +73,6 @@ MCP9808::Error MCP9808::setTemperatureWindowLock(MCP9808::TemperatureWindowLock 
 
 MCP9808::Error MCP9808::clearInterrupts() {
     return setRegister(Register::REG_CONFIG, Mask::IRQ_CLEAR_MASK, IrqClear);
-}
-
-MCP9808::Error MCP9808::setAlertStatus(MCP9808::AlertStatus setting) {
-    return setRegister(Register::REG_CONFIG, Mask::ALERT_STATUS_MASK, static_cast<std::underlying_type_t<AlertStatus>>(setting));
 }
 
 MCP9808::Error MCP9808::setAlertControl(MCP9808::AlertControl setting) {
@@ -149,16 +145,22 @@ MCP9808::Error MCP9808::isDeviceConnected() {
         return Error::ID_READ_WAS_WRONG;
 }
 
+MCP9808::Error MCP9808::setTemperatureLimit(Register reg, float temp) {
+    if (temp < MinTemperatureLimit || temp > MaxTemperatureLimit)
+        return Error::INVALID_PARAMS;
+    return setRegister(reg, Mask::CLEAR_MASK, floatToCustomFormat(temp));
+}
+
 MCP9808::Error MCP9808::setUpperTemperatureLimit(float temp) {
-    return setRegister(Register::REG_TUPPER, Mask::CLEAR_MASK, floatToCustomFormat(temp));
+    return setTemperatureLimit(Register::REG_TUPPER, temp);
 }
 
 MCP9808::Error MCP9808::setLowerTemperatureLimit(float temp) {
-    return setRegister(Register::REG_TLOWER, Mask::CLEAR_MASK, floatToCustomFormat(temp));
+    return setTemperatureLimit(Register::REG_TLOWER, temp);
 }
 
 MCP9808::Error MCP9808::setCriticalTemperatureLimit(float temp) {
-    return setRegister(Register::REG_TCRIT, Mask::CLEAR_MASK, floatToCustomFormat(temp));
+    return setTemperatureLimit(Register::REG_TCRIT, temp);
 }
 
 MCP9808::Error MCP9808::enableLowPowerMode() {
@@ -173,24 +175,8 @@ MCP9808::Error MCP9808::enableCriticalTemperatureLock() {
     return setCriticalTemperatureLock(CriticalTemperatureRegisterLock::TCRIT_LOCK_ENABLE);
 }
 
-MCP9808::Error MCP9808::disableCriticalTemperatureLock() {
-    return setCriticalTemperatureLock(CriticalTemperatureRegisterLock::TCRIT_LOCK_DISABLE);
-}
-
 MCP9808::Error MCP9808::enableTemperatureWindowLock() {
     return setTemperatureWindowLock(TemperatureWindowLock::WINLOCK_ENABLE);
-}
-
-MCP9808::Error MCP9808::disableTemperatureWindowLock() {
-    return setTemperatureWindowLock(TemperatureWindowLock::WINLOCK_DISABLE);
-}
-
-MCP9808::Error MCP9808::enableAlertStatus() {
-    return setAlertStatus(AlertStatus::ALERT_ENABLE);
-}
-
-MCP9808::Error MCP9808::disableAlertStatus() {
-    return setAlertStatus(AlertStatus::ALERT_DISABLE);
 }
 
 MCP9808::Error MCP9808::enableAlertControl() {
@@ -226,27 +212,21 @@ MCP9808::Error MCP9808::setAlertModeInterrupt() {
 }
 
 uint16_t MCP9808::floatToCustomFormat(float value) {
-    // Helper to avoid repeating the verbose cast
     constexpr auto TempRegisterMask = static_cast<std::underlying_type_t<Mask>>(Mask::TUPPER_TLOWER_TCRIT_MASK);
 
-    // Split into integer and fractional parts
     float IntPartFloat = 0.0f;
     const float FractPart = std::modf(value, &IntPartFloat);
 
-    // Encode integer part into bits 11:4 of the register
     const auto IntPartBits = static_cast<uint16_t>(std::abs(IntPartFloat));
     uint16_t Result = (IntPartBits << FloatConvShift1) & FloatConvIntMask;
 
-    // Convert fraction to hundredths for easier bit extraction
     auto FractHundredths = static_cast<uint16_t>(std::abs(FractPart * FloatConvFractBase));
 
-    // Encode 0.50 degree bit (bit 3) and 0.25 degree bit (bit 2)
     Result |= (FractHundredths / FloatConvFractDiv1) << FloatConvShift2;
     FractHundredths %= FloatConvFractDiv1;
     Result |= (FractHundredths / FloatConvFractDiv2) << FloatConvShift3;
     Result &= TempRegisterMask;
 
-    // Apply two's complement for negative temperatures
     const uint16_t SignedResult = (value > 0.f) ? Result : (~Result + 1);
     return SignedResult & TempRegisterMask;
 }

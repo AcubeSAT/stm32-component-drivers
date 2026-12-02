@@ -12,37 +12,10 @@
 /**
  * The MCP9808_TWI_PORT definition is used to select which TWI peripheral of the ATSAMV71Q21B MCU will be used.
  * By giving the corresponding value to MCP9808_TWI_PORT, the user can choose between TWI0, TWI1 or TWI2 respectively.
- * For the OBC microcontroller MCP9808_TWI_PORT = 1,
- * For the ADCS microcontroller and ATSAMV71 development board, MCP9808_TWI_PORT = 2.
- * Each subsystem shall define MCP9808_TWI_PORT in a platform specific header file.
+ * Each subsystem shall define MCP9808_TWI_PORT in its Peripheral_Definitions.hpp.
  */
-#if MCP9808_TWI_PORT == 0
-
-#include "plib_twihs0_master.h"
-#define MCP9808_TWIHS_Write TWIHS0_Write
-#define MCP9808_TWIHS_ErrorGet TWIHS0_ErrorGet
-#define MCP9808_TWIHS_Read TWIHS0_Read
-#define MCP9808_TWIHS_Initialize TWIHS0_Initialize
-#define MCP9808_TWIHS_IsBusy TWIHS0_IsBusy
-
-#elif MCP9808_TWI_PORT == 1
-
-#include "plib_twihs1_master.h"
-#define MCP9808_TWIHS_Write TWIHS1_Write
-#define MCP9808_TWIHS_ErrorGet TWIHS1_ErrorGet
-#define MCP9808_TWIHS_Read TWIHS1_Read
-#define MCP9808_TWIHS_Initialize TWIHS1_Initialize
-#define MCP9808_TWIHS_IsBusy TWIHS1_IsBusy
-
-#elif MCP9808_TWI_PORT == 2
-
-#include "plib_twihs2_master.h"
-
-#define MCP9808_TWIHS_Write TWIHS2_Write
-#define MCP9808_TWIHS_ErrorGet TWIHS2_ErrorGet
-#define MCP9808_TWIHS_Read TWIHS2_Read
-#define MCP9808_TWIHS_Initialize TWIHS2_Initialize
-#define MCP9808_TWIHS_IsBusy TWIHS2_IsBusy
+#ifndef MCP9808_TWI_PORT
+#error "MCP9808_TWI_PORT must be defined in Peripheral_Definitions.hpp"
 #endif
 
 /**
@@ -110,7 +83,7 @@ public:
          */
         I2C_OPERATION_ERROR,
         /**
-         * Provided parameters were invalid
+         * Provided parameters were invalid, e.g. a temperature limit outside the sensor's operating range
          */
         INVALID_PARAMS,
         /**
@@ -148,42 +121,22 @@ public:
     Error disableLowPowerMode();
 
     /**
-     * Enable locking of the critical temperature (TCRIT) register
+     * Enable locking of the critical temperature (TCRIT) register.
+     * The lock can only be cleared by a reset of the sensor (datasheet Register 5-2, bit 7).
+     * While any lock is set, THYST, Alert Control, Alert Polarity and Alert Mode cannot be changed
+     * and SHDN cannot be set.
      * @return an error code
      */
     Error enableCriticalTemperatureLock();
 
     /**
-     * Disable locking of the critical temperature (TCRIT) register
-     * @return an error code
-     */
-    Error disableCriticalTemperatureLock();
-
-    /**
-     * Enable locking of the temperature window (T_UPPER, T_LOWER) registers
+     * Enable locking of the temperature window (T_UPPER, T_LOWER) registers.
+     * The lock can only be cleared by a power-on reset of the sensor (datasheet Register 5-2, bit 6).
+     * While any lock is set, THYST, Alert Control, Alert Polarity and Alert Mode cannot be changed
+     * and SHDN cannot be set. While this lock is set, Alert Selection cannot be changed either.
      * @return an error code
      */
     Error enableTemperatureWindowLock();
-
-    /**
-     * Disable locking of the temperature window (T_UPPER, T_LOWER) registers
-     * @return an error code
-     */
-    Error disableTemperatureWindowLock();
-
-    /**
-     * Enable temperature alerts.
-     * Alert output is asserted as a comparator/interrupt or critical temperature
-     * @return an error code
-     */
-    Error enableAlertStatus();
-
-    /**
-     * Disable temperature alerts.
-     * Alert output is not asserted by the device (power-up default)
-     * @return an error code
-     */
-    Error disableAlertStatus();
 
     /**
      * Enable alert control mode.
@@ -328,24 +281,14 @@ private:
      * Critical temperature register locking options.
      */
     enum class CriticalTemperatureRegisterLock : uint16_t {
-        TCRIT_LOCK_ENABLE = 0x80,
-        TCRIT_LOCK_DISABLE = 0x00
+        TCRIT_LOCK_ENABLE = 0x80
     };
 
     /**
      * T_upper and T_lower temperature window locking options.
      */
     enum class TemperatureWindowLock : uint16_t {
-        WINLOCK_ENABLE = 0x40,
-        WINLOCK_DISABLE = 0x00
-    };
-
-    /**
-     * Output status options, see datasheet p. 19.
-     */
-    enum class AlertStatus : uint16_t {
-        ALERT_ENABLE = 0x10,
-        ALERT_DISABLE = 0x00
+        WINLOCK_ENABLE = 0x40
     };
 
     /**
@@ -422,7 +365,6 @@ private:
         TCRIT_LOCK_MASK = 0xFF7Fu,
         WINLOCK_MASK = 0xFFBFu,
         IRQ_CLEAR_MASK = 0xFFDFu,
-        ALERT_STATUS_MASK = 0xFFEFu,
         ALERT_CONTROL_MASK = 0xFFF7u,
         ALERT_SELECT_MASK = 0xFFFBu,
         ALERT_POLARITY_MASK = 0xFFFDu,
@@ -484,9 +426,20 @@ private:
     static constexpr uint8_t ByteShift = 8;
 
     /**
-     * For the OBC and ADCS microcontroller and ATSAMV71 development board, MCP9808_TWI_PORT = 2.
+     * Lowest temperature limit that can be set, the minimum operating temperature of the sensor (datasheet p. 1).
+     */
+    static constexpr float MinTemperatureLimit = -40.0f;
+
+    /**
+     * Highest temperature limit that can be set, the maximum operating temperature of the sensor (datasheet p. 1).
+     */
+    static constexpr float MaxTemperatureLimit = 125.0f;
+
+    /**
+     * TWIHS peripheral the sensor is connected to, selected by MCP9808_TWI_PORT in each platform's
+     * Peripheral_Definitions.hpp.
      **/
-    constexpr static auto PeripheralNumber = HAL_I2C::PeripheralNumber::TWIHS2;
+    static constexpr auto PeripheralNumber = static_cast<HAL_I2C::PeripheralNumber>(MCP9808_TWI_PORT);
 
     /**
      * High Speed Two-Wired Interface transaction error
@@ -513,14 +466,6 @@ private:
      * @return an error code
      */
     Error setTemperatureWindowLock(TemperatureWindowLock setting);
-
-    /**
-     * Enable or disable temperature alerts.
-     * If enabled, alert output is asserted as a comparator/interrupt or critical temperature
-     * @param setting the desired alert status option
-     * @return an error code
-     */
-    Error setAlertStatus(AlertStatus setting);
 
     /**
      * Enable or disable alert control mode.
@@ -585,7 +530,7 @@ private:
      * @return Error if the I2C communication fails or data received is unprecedented.
      * @return uint8_t array with either temperature or resolution data
      */
-    Error writeRead(Register address, etl::array<uint8_t, 2> i2cData);
+    Error writeRead(Register address, etl::array<uint8_t, 2>& i2cData);
 
     /**
      * Safely change a setting on the register
@@ -609,6 +554,14 @@ private:
      * @return the binary representation
      */
     static uint16_t floatToCustomFormat(float value);
+
+    /**
+     * Write a temperature limit to the TUPPER, TLOWER or TCRIT register.
+     * @param reg the limit register to write
+     * @param temp the desired limit in Celsius, within [MinTemperatureLimit, MaxTemperatureLimit]
+     * @return INVALID_PARAMS if temp is out of range, otherwise an error code
+     */
+    Error setTemperatureLimit(Register reg, float temp);
 
 
     /**
