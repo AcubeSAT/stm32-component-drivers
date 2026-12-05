@@ -3,6 +3,7 @@
 #include "LCL.hpp"
 #include "peripheral/dacc/plib_dacc.h"
 #include "etl/expected.h"
+#include "etl/algorithm.h"
 
 class LCLDACC : public LCL {
 public:
@@ -24,10 +25,10 @@ public:
      * @param dacChannel @see dacChannel
      * @param resetPin @see resetPin
      * @param setPin @see setPin
-     * @param dacVolts @see DACVolts (0~4096 for 0~Vref(3.3V). For example, for 1.5V, dacVolts = (1.5/3.3)*4096 = 1861)
-     * 
+     * @param dacValue Raw 12-bit DAC value, 0~4095 for 0~Vref(3.3V). For example, for 1.5V, dacValue = (1.5/3.3)*4096 = 1861
+     *        Values above 4095 are clamped to 4095.
      */
-    LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacVolts);
+    LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue);
 
     /**
      * Enable the LCL to monitor and protect the protected IC from over current.
@@ -58,10 +59,10 @@ public:
 
     /**
      * Changes the current threshold of the LCL by updating the DACC voltage output.
-     * @param dacVolts The new threshold voltage value (0~4096 for 0~Vref(3.3V). For example, for 1.5V, dacVolts = (1.5/3.3)*4096 = 1861)
-     * @return LCLError on DACC timeout
+     * @param dacValue Raw 12-bit DAC value, 0~4095 for 0~Vref(3.3V). For example, for 1.5V, dacValue = (1.5/3.3)*4096 = 1861
+     * @return LCLError on DACC timeout or if dacValue is out of bounds
      */
-    etl::expected<void, LCLError> changeCurrentThreshold(uint16_t dacVolts);
+    etl::expected<void, LCLError> changeCurrentThreshold(uint16_t dacValue);
 
     /**
      * This is a helper function that checks if the DACC data have been written successfully to the DACC channel.
@@ -122,4 +123,9 @@ private:
      * DAC resolution: 2^12 = 4096 steps for a 12-bit converter.
      */
     static constexpr uint16_t DACResolution = 4096U;
+
+    /**
+     * Highest value the 12-bit DAC accepts (DACResolution - 1 = 4095)
+     */
+    static constexpr uint16_t DACMaxValue = DACResolution - 1U;
 };

@@ -1,9 +1,9 @@
 #include "LCLDACC.hpp"
 #include "Logger.hpp"
 
-LCLDACC::LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t voltageSetting) : 
+LCLDACC::LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue) : 
                  LCL(resetPin, setPin), dacChannel(dacChannel),
-                 voltageSetting(voltageSetting > 4095 ? 4095 : voltageSetting) {
+                 voltageSetting(etl::min(dacValue, DACMaxValue)) {
 }
 
 etl::expected<void, LCLError> LCLDACC::writeDACCDataWithTimeout(uint16_t voltage) {
@@ -33,6 +33,7 @@ etl::expected<void, LCLError> LCLDACC::enableLCL() {
         return {};
     } else {
         LOG_ERROR << "Failed to enable LCL due to DACC timeout";
+        lclStatus = false;
         return etl::unexpected<LCLError>(status.error());
     }
 }
@@ -50,15 +51,15 @@ etl::expected<void, LCLError> LCLDACC::disableLCL() {
     }
 }
 
-etl::expected<void, LCLError> LCLDACC::changeCurrentThreshold(uint16_t dacVolts) {
-    if (dacVolts > DACResolution) {
-        LOG_ERROR << "Invalid DAC voltage value: " << dacVolts << ". Must be between 0 and " << DACResolution;
+etl::expected<void, LCLError> LCLDACC::changeCurrentThreshold(uint16_t dacValue) {
+    if (dacValue > DACMaxValue) {
+        LOG_ERROR << "Invalid DAC value: " << dacValue << ". Must be between 0 and " << DACMaxValue;
         return etl::unexpected<LCLError>(LCLError::OUT_OF_BOUNDS);
     }
 
-    auto status = writeDACCDataWithTimeout(dacVolts);
+    auto status = writeDACCDataWithTimeout(dacValue);
     if (status) {
-        voltageSetting = dacVolts;
+        voltageSetting = dacValue;
         return {};
     } else {
         LOG_ERROR << "Failed to change current threshold due to DACC timeout";
