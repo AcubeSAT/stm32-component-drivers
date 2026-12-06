@@ -582,8 +582,8 @@ etl::expected<void, NANDErrorCode> MT29F::readPageWithSpare(const NANDAddress& a
         return etl::unexpected(NANDErrorCode::NOT_INITIALIZED);
     }
 
-    if ((address.column != 0U) or (data.size() != DataBytesPerPage) or
-        spare.empty() or (spare.size() > SpareBytesPerPage)) {
+    if ((address.column != 0U) or (data.size() != DataBytesPerPage)
+        or spare.empty() or (spare.size() > SpareBytesPerPage)) {
         return etl::unexpected(NANDErrorCode::INVALID_PARAMETER);
     }
 
@@ -617,8 +617,8 @@ etl::expected<void, NANDErrorCode> MT29F::programPageWithSpare(const NANDAddress
         return etl::unexpected(NANDErrorCode::NOT_INITIALIZED);
     }
 
-    if ((address.column != 0U) or (data.size() != DataBytesPerPage) or
-        spare.empty() or (spare.size() > SpareBytesPerPage)) {
+    if ((address.column != 0U) or (data.size() != DataBytesPerPage)
+        or spare.empty() or (spare.size() > SpareBytesPerPage)) {
         return etl::unexpected(NANDErrorCode::INVALID_PARAMETER);
     }
 

@@ -4,6 +4,7 @@
 #include "NandEcc.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <etl/algorithm.h>
 #include <etl/array.h>
 #include <etl/delegate.h>
 #include <etl/expected.h>
@@ -15,7 +16,7 @@
  */
 enum class BlockDeviceError : uint8_t {
     NOT_INITIALIZED = 1U,      /*!< initialize() not called or failed */
-    INVALID_DIE_COUNT,         /*!< DieConfig span does not hold 1..MaxDieCount entries */
+    INVALID_DIE_COUNT,         /*!< DieConfiguration span does not hold 1..MaxDieCount entries */
     MISMATCHED_BUS_DELEGATES,  /*!< Only one of lockBus/unlockBus is bound */
     OUT_OF_BOUNDS,             /*!< Die index exceeds the configured geometry */
     INVALID_PARAMETER,         /*!< Block index, offset, size or alignment outside the geometry (page/block operations) */
@@ -23,13 +24,13 @@ enum class BlockDeviceError : uint8_t {
     IO,                        /*!< Transient bus/driver fault with no device state change (pre-command timeout, read failure) */
     BAD_BLOCK,                 /*!< Program/erase failed or timed out after confirm or erase of a known bad block */
     UNCORRECTABLE,             /*!< The page failed ECC correction  */
-    INCOMPATIBLE_LAYOUT,       /*!< The page has a valid spare area layout version of another ECC implementation */
+    INCOMPATIBLE_LAYOUT,       /*!< The page has a valid spare area layout version of another ECC version */
 };
 
 /**
  * @brief Per die hardware configuration for NandBlockDevice.
  */
-struct DieConfig {
+struct DieConfiguration {
     SMC::ChipSelect chipSelect;
     PIO_PIN readyBusyPin;
     PIO_PIN writeProtectPin;
@@ -84,12 +85,12 @@ public:
     /**
      * @brief Construct the block device over the given dies.
      *
-     * @param dieConfigs Per die hardware configuration.
-     * @param yieldMs Yield delegate forwarded to each MT29F.
-     * @param lockBus Delegate acquiring the shared memory bus lock.
-     * @param unlockBus Delegate releasing the shared memory bus lock.
+     * @param dieConfigurations Per die hardware configuration
+     * @param yieldDelegate Yield delegate forwarded to each MT29F
+     * @param lockBus Delegate acquiring the shared memory bus lock
+     * @param unlockBus Delegate releasing the shared memory bus lock
      */
-    NandBlockDevice(etl::span<const DieConfig> dieConfigs, YieldDelegate yieldMs,
+    NandBlockDevice(etl::span<const DieConfiguration> dieConfigurations, YieldDelegate yieldDelegate,
                     BusLockDelegate lockBus, BusLockDelegate unlockBus);
 
     NandBlockDevice(const NandBlockDevice&) = delete;
@@ -103,7 +104,7 @@ public:
      * @brief Initialize every die (reset + factory bad block scan).
      *
      * @return Success (empty expected) or specific error code
-     * @retval BlockDeviceError::INVALID_DIE_COUNT DieConfig span not 1..MaxDieCount
+     * @retval BlockDeviceError::INVALID_DIE_COUNT DieConfiguration span not 1..MaxDieCount
      * @retval BlockDeviceError::MISMATCHED_BUS_DELEGATES Only one bus delegate is bound
      * @retval BlockDeviceError::DRIVER_ERROR A die failed to initialize
      */
@@ -121,16 +122,16 @@ public:
     /**
      * @brief Number of logical erase blocks.
      * 
-     * @note 0 if the DieConfig span size was invalid.
+     * @note 0 if the DieConfiguration span size was invalid.
      */
-    [[nodiscard]] uint32_t blockCount() const {
+    [[nodiscard]] uint32_t getBlockCount() const {
         return static_cast<uint32_t>(dies.size()) * BlocksPerDie;
     }
 
     /**
      * @brief Read whole pages from a block.
      *
-     * @param block Logical block < blockCount()
+     * @param block Logical block < getBlockCount()
      * @param offset Byte offset within the block
      * @param[out] buffer Destination buffer for the data
      *
@@ -146,7 +147,7 @@ public:
     /**
      * @brief Program whole pages of an erased block.
      *
-     * @param block Logical block < blockCount()
+     * @param block Logical block < getBlockCount()
      * @param offset Byte offset within the block
      * @param data Data to program
      *
@@ -154,6 +155,8 @@ public:
      * @retval BlockDeviceError::INVALID_PARAMETER Bounds/alignment violated
      * @retval BlockDeviceError::BAD_BLOCK A page failed to program or timed
      *         out after confirm
+     * @retval BlockDeviceError::DRIVER_ERROR The failed block could not be
+     *         marked as bad
      * @retval BlockDeviceError::IO Other driver failure
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> programPages(uint32_t block, size_t offset, etl::span<const uint8_t> data);
@@ -161,12 +164,14 @@ public:
     /**
      * @brief Erase a block.
      *
-     * @param block Logical block < blockCount()
+     * @param block Logical block < getBlockCount()
      *
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Block out of range
      * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or the erase
      *         failed / timed out after confirm
+     * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed, or
+     *         the failed block could not be marked as bad
      * @retval BlockDeviceError::IO Other driver failure
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> eraseBlock(uint32_t block);
@@ -192,7 +197,7 @@ public:
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::OUT_OF_BOUNDS dieIndex exceeds configured dies
      */
-    [[nodiscard]] etl::expected<uint32_t, BlockDeviceError> badBlockCount(size_t dieIndex) const;
+    [[nodiscard]] etl::expected<uint32_t, BlockDeviceError> countBadBlocks(size_t dieIndex) const;
 
     /**
      * @brief Number of page reads so far that failed with INCOMPATIBLE_LAYOUT.
@@ -200,18 +205,22 @@ public:
      * @details It never resets after initialize(). It is read before mounting.
      *          If the mount fails because the pages it read were unusable 
      *          AND the counter incremented, the flash holds a volume written 
-     *          by another ECC firmware.
+     *          by another ECC version.
      */
-    [[nodiscard]] uint32_t incompatibleLayoutCount() const {
+    [[nodiscard]] uint32_t getIncompatibleLayoutCount() const {
         return incompatibleLayoutReads;
     }
 
     /**
      * @brief Spare area layout version copies of the most recently read page.
+     *
+     * @return A copy of the bytes, so it stays valid across later reads
      */
-    [[nodiscard]] etl::span<const uint8_t, NandEcc::VersionCopyCount> lastReadVersion() const {
-        return etl::span<const uint8_t, NandEcc::VersionCopyCount>{readSpare.data() + VersionOffset,
-                                                                    NandEcc::VersionCopyCount};
+    [[nodiscard]] etl::array<uint8_t, NandEcc::VersionCopyCount> getLastReadPageVersionCopies() const {
+        etl::array<uint8_t, NandEcc::VersionCopyCount> version = {};
+        etl::copy_n(readSpare.begin() + VersionOffset, NandEcc::VersionCopyCount, version.begin());
+
+        return version;
     }
 
 private:
@@ -241,7 +250,7 @@ private:
      * @brief Validate block/offset/size against the geometry.
      */
     [[nodiscard]] bool isValidPageRange(uint32_t block, size_t offset, size_t size) const {
-        return (block < blockCount())
+        return (block < getBlockCount())
                and (offset % PageSize == 0U)
                and (size % PageSize == 0U)
                and (offset < BlockSize)
@@ -251,18 +260,18 @@ private:
     /**
      * @brief The die that holds a block of the flat address space.
      */
-    [[nodiscard]] MT29F& die(uint32_t block) {
+    [[nodiscard]] MT29F& getDie(uint32_t block) {
         return dies[block / BlocksPerDie];
     }
 
-    [[nodiscard]] const MT29F& die(uint32_t block) const {
+    [[nodiscard]] const MT29F& getDie(uint32_t block) const {
         return dies[block / BlocksPerDie];
     }
 
     /**
      * @brief The block index within its die.
      */
-    [[nodiscard]] static uint16_t localBlock(uint32_t block) {
+    [[nodiscard]] static uint16_t toLocalBlock(uint32_t block) {
         return static_cast<uint16_t>(block % BlocksPerDie);
     }
 
@@ -273,8 +282,8 @@ private:
      * @param offset Byte offset of the range within the block as a multiple of PageSize
      * @param pageIndex Index of the page within the range
      */
-    [[nodiscard]] static MT29F::NANDAddress pageAddress(uint32_t block, size_t offset, size_t pageIndex) {
-        return MT29F::NANDAddress{0U, localBlock(block), static_cast<uint32_t>((offset / PageSize) + pageIndex), 0U};
+    [[nodiscard]] static MT29F::NANDAddress makePageAddress(uint32_t block, size_t offset, size_t pageIndex) {
+        return MT29F::NANDAddress{0U, toLocalBlock(block), static_cast<uint32_t>((offset / PageSize) + pageIndex), 0U};
     }
 
     /**
@@ -282,23 +291,23 @@ private:
      *
      * @tparam Byte uint8_t for a read buffer, const uint8_t for a program buffer
      */
-    template <typename Byte>
-    [[nodiscard]] static etl::span<Byte, PageSize> pageSpan(etl::span<Byte> buffer, size_t pageIndex) {
+    template<typename Byte>
+    [[nodiscard]] static etl::span<Byte, PageSize> getPageSpan(etl::span<Byte> buffer, size_t pageIndex) {
         return etl::span<Byte, PageSize>{buffer.data() + (pageIndex * PageSize), PageSize};
     }
 
     /* ============= State ============= */
 
-    etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfig */
-    bool hasMismatchedBusDelegates;                     /*!< Only one of lockBus/unlockBus was bound at construction */
+    etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfiguration */
+    const bool hasMismatchedBusDelegates;               /*!< Only one of lockBus/unlockBus was bound at construction */
     bool isInitialized = false;
     uint32_t incompatibleLayoutReads = 0U;              /*!< Page reads that failed with INCOMPATIBLE_LAYOUT */
 
-    BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
-    BusLockDelegate unlockBus; /*!< Releases the shared bus lock */
+    const BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
+    const BusLockDelegate unlockBus; /*!< Releases the shared bus lock */
 
     /* ============= Spare buffers ============= */
 
-    etl::array<uint8_t, SpareUsedBytes> readSpare = {};  /*!< Buffer for the spare area during a read operation */
-    etl::array<uint8_t, SpareUsedBytes> progSpare = {};  /*!< Buffer for the spare area during a program operation */
+    etl::array<uint8_t, SpareUsedBytes> readSpare = {};     /*!< Buffer for the spare area during a read operation */
+    etl::array<uint8_t, SpareUsedBytes> programSpare = {};  /*!< Buffer for the spare area during a program operation */
 };

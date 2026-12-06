@@ -38,9 +38,9 @@ namespace NandEcc {
 
     /* ============== Spare area layout version field ============== */
 
-    inline constexpr uint8_t OobLayoutVersion = 0x01U;        /*!< Current version */
-    inline constexpr size_t VersionCopyCount = 4U;            /*!< Redundant copies of the version byte (spare cols 8528-8531) */
-    inline constexpr size_t VersionAcceptanceThreshold = 3U;  /*!< Minimum identical copies for the field to be accepted */
+    inline constexpr uint8_t SpareAreaLayoutVersion = 0x01U;  /*!< Current version of the layout */
+    inline constexpr size_t VersionCopyCount = 4U;            /*!< Redundant copies of the version byte */
+    inline constexpr size_t VersionAcceptanceThreshold = 3U;  /*!< Minimum identical copies for the version to be accepted */
 
     inline constexpr uint8_t ErasedByte = 0xFFU;              /*!< Value of every byte on a cleanly erased page */
 
@@ -49,7 +49,7 @@ namespace NandEcc {
      */
     enum class EccError : uint8_t {
         CORRUPT = 1U,          /*!< Uncorrectable page */
-        INCOMPATIBLE_LAYOUT,   /*!< Valid version field from a different ECC version */
+        INCOMPATIBLE_LAYOUT,   /*!< Valid version field from another ECC version */
     };
 
     /**
