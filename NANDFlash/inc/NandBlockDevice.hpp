@@ -129,6 +129,15 @@ public:
     }
 
     /**
+     * @brief Number of configured dies.
+     *
+     * @note 0 if the DieConfiguration span size was invalid.
+     */
+    [[nodiscard]] size_t getDieCount() const {
+        return dies.size();
+    }
+
+    /**
      * @brief Read whole pages from a block.
      *
      * @param block Logical block < getBlockCount()
