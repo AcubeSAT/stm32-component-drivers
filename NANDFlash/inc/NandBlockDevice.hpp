@@ -22,7 +22,7 @@ enum class BlockDeviceError : uint8_t {
     OUT_OF_BOUNDS,             /*!< Die index exceeds the configured geometry */
     INVALID_PARAMETER,         /*!< Block index, offset, size or alignment outside the geometry (page/block operations) */
     DRIVER_ERROR,              /*!< An underlying MT29F management operation (initialize/reset/bad block lookup) failed */
-    IO,                        /*!< Transient bus/driver fault with no device state change (pre-command timeout, read failure) */
+    IO,                        /*!< Bus/driver fault with no device state change (pre command timeout, read failure) */
     BAD_BLOCK,                 /*!< Program/erase failed or timed out after confirm or erase of a known bad block */
     UNCORRECTABLE,             /*!< The page failed ECC correction  */
     INCOMPATIBLE_LAYOUT,       /*!< The page has a valid spare area layout version of another ECC version */
@@ -55,6 +55,10 @@ using BusLockDelegate = etl::delegate<void()>;
  *          - column 8192: bad block marker, always programmed 0xFF
  *          - columns 8193-8527: 335B BCH parity
  *          - columns 8528-8531: spare area layout version, 4 redundant copies
+ *
+ *          A driver fault that changed nothing on the chip (for example a
+ *          timeout before the command was sent) is handled here. The die is
+ *          reseted and the operation is repeated once.
  *
  * @note Thread Safety:
  *       - Bus locking is injected via lock/unlock delegates in the constructor
@@ -112,15 +116,6 @@ public:
     [[nodiscard]] etl::expected<void, BlockDeviceError> initialize();
 
     /**
-     * @brief Reset every die (MT29F RESET command).
-     *
-     * @return Success (empty expected) or specific error code
-     * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
-     * @retval BlockDeviceError::DRIVER_ERROR A die failed to reset
-     */
-    [[nodiscard]] etl::expected<void, BlockDeviceError> reset();
-
-    /**
      * @brief Number of logical erase blocks.
      * 
      * @note 0 if the DieConfiguration span size was invalid.
@@ -147,7 +142,8 @@ public:
      *
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Bounds/alignment violated
-     * @retval BlockDeviceError::IO Driver read failure
+     * @retval BlockDeviceError::IO Driver read failure that remained after a die reset and one retry
+     * @retval BlockDeviceError::DRIVER_ERROR The die could not be reset after a driver fault
      * @retval BlockDeviceError::UNCORRECTABLE A page failed ECC correction
      * @retval BlockDeviceError::INCOMPATIBLE_LAYOUT A page carries a valid spare area layout version 
      *         of another ECC version
@@ -166,8 +162,8 @@ public:
      * @retval BlockDeviceError::BAD_BLOCK A page failed to program or timed
      *         out after confirm
      * @retval BlockDeviceError::DRIVER_ERROR The failed block could not be
-     *         marked as bad
-     * @retval BlockDeviceError::IO Other driver failure
+     *         marked as bad or the die could not be reset after a driver fault
+     * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> programPages(uint32_t block, size_t offset, etl::span<const uint8_t> data);
 
@@ -180,9 +176,10 @@ public:
      * @retval BlockDeviceError::INVALID_PARAMETER Block out of range
      * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or the erase
      *         failed / timed out after confirm
-     * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed, or
-     *         the failed block could not be marked as bad
-     * @retval BlockDeviceError::IO Other driver failure
+     * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
+     *         the failed block could not be marked as bad or the die could
+     *         not be reset after a driver fault
+     * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> eraseBlock(uint32_t block);
 
@@ -191,7 +188,7 @@ public:
      *
      * @param block Flat block index
      *
-     * @return true if the block is marked bad, or specific error code
+     * @return true if the block is marked bad or specific error code
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Block out of range
      * @retval BlockDeviceError::DRIVER_ERROR The lookup itself failed
@@ -210,11 +207,18 @@ public:
     [[nodiscard]] etl::expected<uint32_t, BlockDeviceError> countBadBlocks(size_t dieIndex) const;
 
     /**
+     * @brief Number of die resets made after a driver fault since construction.
+     */
+    [[nodiscard]] uint32_t getDieResetCount() const {
+        return dieResetCount;
+    }
+
+    /**
      * @brief Name of a BlockDeviceError, for log output.
      *
      * @param error The error code
      *
-     * @return The name of the enumerator, or "UNKNOWN" for a value outside the enum
+     * @return The name of the enumerator or "UNKNOWN" for a value outside the enum
      */
     [[nodiscard]] static etl::string_view toString(BlockDeviceError error);
 
@@ -291,11 +295,30 @@ private:
         return etl::span<Byte, PageSize>{buffer.data() + (pageIndex * PageSize), PageSize};
     }
 
+    /**
+     * @brief Whether a driver error left the chip unchanged, so the operation may be repeated after a reset.
+     *
+     * @param error The error of the failed driver call
+     *
+     * @return false for a program or erase that failed or timed out after confirm, true otherwise
+     */
+    [[nodiscard]] static bool isRecoverableFault(NANDErrorCode error);
+
+    /**
+     * @brief Reset one die after a recoverable driver fault and count the reset.
+     *
+     * @param die The die whose operation failed
+     *
+     * @retval BlockDeviceError::DRIVER_ERROR The die did not come back from the reset
+     */
+    [[nodiscard]] etl::expected<void, BlockDeviceError> resetDieAfterFault(MT29F& die);
+
     /* ============= State ============= */
 
     etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfiguration */
     const bool hasMismatchedBusDelegates;               /*!< Only one of lockBus/unlockBus was bound at construction */
     bool isInitialized = false;
+    uint32_t dieResetCount = 0U;                        /*!< Die resets made after a driver fault */
 
     const BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
     const BusLockDelegate unlockBus; /*!< Releases the shared bus lock */
