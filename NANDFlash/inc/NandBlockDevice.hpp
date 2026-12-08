@@ -9,6 +9,7 @@
 #include <etl/delegate.h>
 #include <etl/expected.h>
 #include <etl/span.h>
+#include <etl/string_view.h>
 #include <etl/vector.h>
 
 /**
@@ -209,28 +210,13 @@ public:
     [[nodiscard]] etl::expected<uint32_t, BlockDeviceError> countBadBlocks(size_t dieIndex) const;
 
     /**
-     * @brief Number of page reads so far that failed with INCOMPATIBLE_LAYOUT.
+     * @brief Name of a BlockDeviceError, for log output.
      *
-     * @details It never resets after initialize(). It is read before mounting.
-     *          If the mount fails because the pages it read were unusable 
-     *          AND the counter incremented, the flash holds a volume written 
-     *          by another ECC version.
-     */
-    [[nodiscard]] uint32_t getIncompatibleLayoutCount() const {
-        return incompatibleLayoutReads;
-    }
-
-    /**
-     * @brief Spare area layout version copies of the most recently read page.
+     * @param error The error code
      *
-     * @return A copy of the bytes, so it stays valid across later reads
+     * @return The name of the enumerator, or "UNKNOWN" for a value outside the enum
      */
-    [[nodiscard]] etl::array<uint8_t, NandEcc::VersionCopyCount> getLastReadPageVersionCopies() const {
-        etl::array<uint8_t, NandEcc::VersionCopyCount> version = {};
-        etl::copy_n(readSpare.begin() + VersionOffset, NandEcc::VersionCopyCount, version.begin());
-
-        return version;
-    }
+    [[nodiscard]] static etl::string_view toString(BlockDeviceError error);
 
 private:
     /**
@@ -310,7 +296,6 @@ private:
     etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfiguration */
     const bool hasMismatchedBusDelegates;               /*!< Only one of lockBus/unlockBus was bound at construction */
     bool isInitialized = false;
-    uint32_t incompatibleLayoutReads = 0U;              /*!< Page reads that failed with INCOMPATIBLE_LAYOUT */
 
     const BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
     const BusLockDelegate unlockBus; /*!< Releases the shared bus lock */

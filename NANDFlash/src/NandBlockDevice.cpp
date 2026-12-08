@@ -2,6 +2,33 @@
 
 #include <etl/algorithm.h>
 
+etl::string_view NandBlockDevice::toString(BlockDeviceError error) {
+    switch (error) {
+        case BlockDeviceError::NOT_INITIALIZED:
+            return "NOT_INITIALIZED";
+        case BlockDeviceError::INVALID_DIE_COUNT:
+            return "INVALID_DIE_COUNT";
+        case BlockDeviceError::MISMATCHED_BUS_DELEGATES:
+            return "MISMATCHED_BUS_DELEGATES";
+        case BlockDeviceError::OUT_OF_BOUNDS:
+            return "OUT_OF_BOUNDS";
+        case BlockDeviceError::INVALID_PARAMETER:
+            return "INVALID_PARAMETER";
+        case BlockDeviceError::DRIVER_ERROR:
+            return "DRIVER_ERROR";
+        case BlockDeviceError::IO:
+            return "IO";
+        case BlockDeviceError::BAD_BLOCK:
+            return "BAD_BLOCK";
+        case BlockDeviceError::UNCORRECTABLE:
+            return "UNCORRECTABLE";
+        case BlockDeviceError::INCOMPATIBLE_LAYOUT:
+            return "INCOMPATIBLE_LAYOUT";
+        default:
+            return "UNKNOWN";
+    }
+}
+
 NandBlockDevice::NandBlockDevice(etl::span<const DieConfiguration> dieConfigurations, YieldDelegate yieldDelegate,
                                  BusLockDelegate lockBus, BusLockDelegate unlockBus)
     : hasMismatchedBusDelegates{lockBus.is_valid() != unlockBus.is_valid()},
@@ -140,7 +167,6 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::readPages(uint32_t block,
         const auto correctResult = NandEcc::correct(pageData, parity, version);
         if (not correctResult.has_value()) {
             if (correctResult.error() == NandEcc::EccError::INCOMPATIBLE_LAYOUT) {
-                incompatibleLayoutReads++;
                 return etl::unexpected(BlockDeviceError::INCOMPATIBLE_LAYOUT);
             }
 
