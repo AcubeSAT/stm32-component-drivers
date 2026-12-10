@@ -1,13 +1,13 @@
 #include "LCLDACC.hpp"
 #include "Logger.hpp"
 
-LCLDACC::LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue) : 
-                 LCL(resetPin, setPin), dacChannel(dacChannel),
+LCLDACC::LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue, float senseResistance) :
+                 LCL(resetPin, setPin, senseResistance), dacChannel(dacChannel),
                  voltageSetting(etl::min(dacValue, DACMaxValue)) {
 }
 
-etl::expected<void, LCLError> LCLDACC::writeDACCDataWithTimeout(uint16_t voltage) {
-    DACC_DataWrite(dacChannel, voltage);
+etl::expected<void, LCLError> LCLDACC::writeDACCDataWithTimeout(uint16_t dacValue) {
+    DACC_DataWrite(dacChannel, dacValue);
     const TickType_t startTime = xTaskGetTickCount();
 
     while (not DACC_IsReady(dacChannel)) {

@@ -40,11 +40,17 @@ protected:
     bool lclStatus = false;
 
     /**
+     * The shunt resistance multiplied by the gain of the current-sense amplifier. Used to convert the threshold voltage to a current.
+     */
+    const float senseResistance;
+
+    /**
      * Constructor to set the necessary control pins for the LCL.
      * @param resetPin @see resetPin
      * @param setPin @see setPin
+     * @param senseResistance @see senseResistance
      */
-    LCL(PIO_PIN resetPin, PIO_PIN setPin) : resetPin(resetPin), setPin(setPin) {}
+    LCL(PIO_PIN resetPin, PIO_PIN setPin, float senseResistance) : resetPin(resetPin), setPin(setPin), senseResistance(senseResistance) {}
 
 public:
     /**
@@ -67,4 +73,11 @@ public:
     [[nodiscard]] bool returnLCLstatus() const {
         return lclStatus;
     }
+
+    /**
+     * Gets the configured overcurrent trip level of the LCL.
+     * @note This is the threshold that is applied when the LCL is enabled, regardless of whether it is currently enabled.
+     * @return The current threshold in amperes
+     */
+    [[nodiscard]] virtual float getCurrentThreshold() const = 0;
 };

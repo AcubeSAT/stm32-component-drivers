@@ -48,23 +48,24 @@ public:
      * @param resetPin @see resetPin
      * @param setPin @see setPin
      * @param dutyCyclePercent duty cycle percent threshold
+     * @param senseResistance @see senseResistance
      */
     LCLPWM(PWM_CHANNEL_NUM pwmChannel, PWM_CHANNEL_MASK pwmChannelMask, PIO_PIN resetPin, PIO_PIN setPin,
-           PWMThreshold dutyCyclePercent = PWMDisableValue);
+           PWMThreshold dutyCyclePercent, float senseResistance);
 
     /**
      * Enable the LCL to monitor and protect the protected IC from overcurrent.
      * Sequence to enable the LCL is as follows:
      * - Enable the PWM signal with predefined frequency and duty cycle to form the desired current threshold.
-     * - Pull the Reset Pin High to allow SR Latch state of the TLC555 to be driven but the internal comparators
+     * - Pull the Reset Pin High to allow SR Latch state of the TLC555 to be driven by the internal comparators
      * instead of being forced Low.
      * - Pull the Set Pin Low to force the SR Latch state of the TLC555 to logic High.
      * - After a brief delay that is necessary for the TLC555 to detect the pulse, pull the Set Pin High making the SR
-     * Latch retain its state. If the it was High, the IC is powered on, if a current surge is detected, the SR Latch
+     * Latch retain its state. If it was High, the IC is powered on, if a current surge is detected, the SR Latch
      * will be driven Low, cutting the power supply towards the protected IC and retain its state after the surge.
      * @note If a surge is detected and the power is cut, the MCU will have to call the @fn enableLCL to provide the IC
      * with power again.
-     * @return LCLError on failure (note that the PWM implementation cannot fail so void is returned always)
+     * @return LCLError::OUT_OF_BOUNDS if the stored threshold is out of bounds
      */
     [[nodiscard]] etl::expected<void, LCLError> enableLCL() override;
 
@@ -98,11 +99,18 @@ public:
     /**
      * Calculates the overcurrent trip level for a given duty cycle percentage and sense resistance.
      * @param dutyCyclePercent The duty cycle percentage (0–100)
-     * @param senseResistance The current-sense resistance in ohms
+     * @param senseResistance The effective current-sense resistance in ohms
      * @return The trip current threshold in amperes
      */
     [[nodiscard]] static float calculateCurrentThreshold(uint16_t dutyCyclePercent, float senseResistance) {
         return calculateVoltageThreshold(dutyCyclePercent) / senseResistance;
+    }
+
+    /**
+     * @return The configured current threshold of this LCL in amperes
+     */
+    [[nodiscard]] float getCurrentThreshold() const override {
+        return calculateCurrentThreshold(voltageSetting, senseResistance);
     }
     
 private:

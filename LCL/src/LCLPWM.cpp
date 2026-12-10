@@ -11,8 +11,8 @@ class LCLPWM<PeripheralNumber::Peripheral_1>;
 
 template<PeripheralNumber PWMPeripheral>
 LCLPWM<PWMPeripheral>::LCLPWM(PWM_CHANNEL_NUM pwmChannel, PWM_CHANNEL_MASK pwmChannelMask, PIO_PIN resetPin,
-                             PIO_PIN setPin, PWMThreshold dutyCyclePercent) : 
-                                 LCL(resetPin, setPin), pwmChannel(pwmChannel), pwmChannelMask(pwmChannelMask),
+                             PIO_PIN setPin, PWMThreshold dutyCyclePercent, float senseResistance) :
+                                 LCL(resetPin, setPin, senseResistance), pwmChannel(pwmChannel), pwmChannelMask(pwmChannelMask),
                                  voltageSetting(static_cast<std::underlying_type_t<PWMThreshold>>(dutyCyclePercent)) {
     auto status = disableLCL();
     if (not status) {
@@ -35,6 +35,7 @@ etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::enableLCL() {
         lclStatus = true;
         return {};
     } else {
+        lclStatus = false;
         return etl::unexpected<LCLError>(status.error());
     }
 }

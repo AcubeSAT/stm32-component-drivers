@@ -27,8 +27,9 @@ public:
      * @param setPin @see setPin
      * @param dacValue Raw 12-bit DAC value, 0~4095 for 0~Vref(3.3V). For example, for 1.5V, dacValue = (1.5/3.3)*4096 = 1861
      *        Values above 4095 are clamped to 4095.
+     * @param senseResistance @see senseResistance
      */
-    LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue);
+    LCLDACC(DACC_CHANNEL_NUM dacChannel, PIO_PIN resetPin, PIO_PIN setPin, uint16_t dacValue, float senseResistance);
 
     /**
      * Enable the LCL to monitor and protect the protected IC from over current.
@@ -67,10 +68,10 @@ public:
     /**
      * This is a helper function that checks if the DACC data have been written successfully to the DACC channel.
      * The timeout ensures that the code will not get stuck in the loop.
-     * @param voltage @see DACVolts
+     * @param dacValue Raw 12-bit DAC value to write, @see DACThreshold
      * @return LCLError on DACC timeout
      */
-   [[nodiscard]] etl::expected<void, LCLError> writeDACCDataWithTimeout(uint16_t voltage);
+    [[nodiscard]] etl::expected<void, LCLError> writeDACCDataWithTimeout(uint16_t dacValue);
 
     /**
      * Calculates the analogue voltage produced for a given raw DAC value.
@@ -85,11 +86,18 @@ public:
     /**
      * Calculates the overcurrent trip level for a given DAC raw value and sense resistance.
      * @param dacValue The raw 12-bit DAC value
-     * @param senseResistance The current-sense resistance in ohms
+     * @param senseResistance The effective current-sense resistance in ohms
      * @return The trip current threshold in amperes
      */
     [[nodiscard]] static float calculateCurrentThreshold(uint16_t dacValue, float senseResistance) {
         return calculateVoltageThreshold(dacValue) / senseResistance;
+    }
+
+    /**
+     * @return The configured current threshold of this LCL in amperes
+     */
+    [[nodiscard]] float getCurrentThreshold() const override {
+        return calculateCurrentThreshold(voltageSetting, senseResistance);
     }
     
 private:
