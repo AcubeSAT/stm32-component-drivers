@@ -22,7 +22,7 @@ enum class BlockDeviceError : uint8_t {
     OUT_OF_BOUNDS,             /*!< Die index exceeds the configured geometry */
     INVALID_PARAMETER,         /*!< Block index, offset, size or alignment outside the geometry (page/block operations) */
     DRIVER_ERROR,              /*!< An underlying MT29F management operation (initialize/reset/bad block lookup) failed */
-    IO,                        /*!< Bus/driver fault with no device state change (pre command timeout, read failure) */
+    IO,                        /*!< Driver fault that changed nothing on the chip */
     BAD_BLOCK,                 /*!< Program/erase failed or timed out after confirm or erase of a known bad block */
     UNCORRECTABLE,             /*!< The page failed ECC correction  */
     INCOMPATIBLE_LAYOUT,       /*!< The page has a valid spare area layout version of another ECC version */
@@ -57,7 +57,8 @@ using BusLockDelegate = etl::delegate<void()>;
  *          - columns 8528-8531: spare area layout version, 4 redundant copies
  *
  *          A driver fault that changed nothing on the chip (for example a
- *          timeout before the command was sent) is handled here. The die is
+ *          chip that is still busy before the command or a read that timed
+ *          out) is handled here. The die is
  *          reseted and the operation is repeated once.
  *
  * @note Thread Safety:
@@ -296,16 +297,16 @@ private:
     }
 
     /**
-     * @brief Whether a driver error left the chip unchanged, so the operation may be repeated after a reset.
+     * @brief Whether the error of a program or an erase means the block must be given up.
      *
-     * @param error The error of the failed driver call
+     * @param error The error of the failed program or erase
      *
-     * @return false for a program or erase that failed or timed out after confirm, true otherwise
+     * @return true for PROGRAM_FAILED, ERASE_FAILED and TIMEOUT, false for every other error
      */
-    [[nodiscard]] static bool isRecoverableFault(NANDErrorCode error);
+    [[nodiscard]] static bool isBlockFailure(NANDErrorCode error);
 
     /**
-     * @brief Reset one die after a recoverable driver fault and count the reset.
+     * @brief Reset one die after a driver fault that is not a block failure and count the reset.
      *
      * @param die The die whose operation failed
      *

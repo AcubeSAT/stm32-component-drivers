@@ -566,7 +566,7 @@ etl::expected<void, NANDErrorCode> MT29F::programPage(const NANDAddress& address
         busyWaitNanoseconds(TwbNs);
 
         if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
-            return etl::unexpected(NANDErrorCode::PROGRAM_TIMEOUT);
+            return waitResult;
         }
     }
 
@@ -665,7 +665,7 @@ etl::expected<void, NANDErrorCode> MT29F::programPageWithSpare(const NANDAddress
         busyWaitNanoseconds(TwbNs);
 
         if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
-            return etl::unexpected(NANDErrorCode::PROGRAM_TIMEOUT);
+            return waitResult;
         }
     }
 
@@ -711,7 +711,7 @@ etl::expected<void, NANDErrorCode> MT29F::eraseBlock(uint16_t block, uint8_t lun
         busyWaitNanoseconds(TwbNs);
 
         if (auto waitResult = waitForReady(TimeoutEraseUs); not waitResult.has_value()) {
-            return etl::unexpected(NANDErrorCode::ERASE_TIMEOUT);
+            return waitResult;
         }
     }
 
@@ -786,7 +786,7 @@ etl::expected<void, NANDErrorCode> MT29F::eraseBlockMultiPlane(uint16_t block0, 
         busyWaitNanoseconds(TwbNs);
 
         if (auto waitResult = waitForReady(TimeoutEraseUs); not waitResult.has_value()) {
-            return etl::unexpected(NANDErrorCode::ERASE_TIMEOUT);
+            return waitResult;
         }
     }
 
@@ -881,7 +881,7 @@ etl::expected<void, NANDErrorCode> MT29F::copybackProgram(const NANDAddress& des
         busyWaitNanoseconds(TwbNs);
 
         if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
-            return etl::unexpected(NANDErrorCode::PROGRAM_TIMEOUT);
+            return waitResult;
         }
     }
 

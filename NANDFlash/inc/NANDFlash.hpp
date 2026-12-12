@@ -12,7 +12,8 @@
  * @brief Error codes for NAND flash operations.
  */
 enum class NANDErrorCode : uint8_t {
-    TIMEOUT = 1U,           /*!< Operation timed out waiting for device ready */
+    TIMEOUT = 1U,           /*!< Device not ready within the time limit. After a read or reset nothing changed,
+                                 after a program or erase the page or block state is unknown */
     ADDRESS_OUT_OF_BOUNDS,  /*!< LUN, block, page, or column address exceeds device limits */
     DEVICE_BUSY,            /*!< Device busy (RDY=0 or ARDY=0) */
     PROGRAM_FAILED,         /*!< Program operation failed (FAIL or FAILC bit set in status) */
@@ -24,8 +25,6 @@ enum class NANDErrorCode : uint8_t {
     MULTIPLANE_FAILED,      /*!< Multi-plane operation failed (FAIL bit set in status) */
     PLANE_MISMATCH,         /*!< Blocks not in different planes (multi-plane erase requires one even + one odd block) */
     ALREADY_INITIALIZED,    /*!< Driver already initialized (initialize() called twice) */
-    PROGRAM_TIMEOUT,        /*!< Timeout after a program has been requested (the page has undefined state) */
-    ERASE_TIMEOUT,          /*!< Timeout after an erase has been requested (the block has undefined state) */
     BLOCK_MARKER_READ_FAILED, /*!< Factory scan could not read a block's marker after all the retries */
 };
 
@@ -209,8 +208,7 @@ public:
      *                                          or invalid block marker value at column 8192
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
      * @retval NANDErrorCode::DEVICE_BUSY Device busy
-     * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::PROGRAM_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
      * @retval NANDErrorCode::PROGRAM_FAILED Status register indicates program failure
      *
      * @warning The block marker is located at column address 8192 (BlockMarkerOffset).
@@ -275,9 +273,7 @@ public:
      *                                          or spare[0] not 0xFF
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
      * @retval NANDErrorCode::DEVICE_BUSY Device busy
-     * @retval NANDErrorCode::TIMEOUT Device not ready BEFORE the command was issued (no state change)
-     * @retval NANDErrorCode::PROGRAM_TIMEOUT Device not ready AFTER the confirm command: page state
-     *                                        indeterminate, treat like PROGRAM_FAILED
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
      * @retval NANDErrorCode::PROGRAM_FAILED Status register indicates program failure
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
@@ -299,8 +295,7 @@ public:
      * @retval NANDErrorCode::NOT_INITIALIZED Driver not initialized
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Block or LUN out of bounds
      * @retval NANDErrorCode::DEVICE_BUSY Device busy
-    * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::ERASE_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the erase in time (block state unknown)
      * @retval NANDErrorCode::ERASE_FAILED Status register indicates erase failure (block marked as bad)
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
@@ -392,8 +387,7 @@ public:
      * @retval NANDErrorCode::PLANE_MISMATCH Both blocks in same plane
      * @retval NANDErrorCode::MULTIPLANE_FAILED Erase operation failed
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Block or LUN out of range
-    * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::ERASE_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the erase in time (block state unknown)
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      *
@@ -420,8 +414,7 @@ public:
      * @retval NANDErrorCode::PLANE_MISMATCH Source and destination in different planes
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
      * @retval NANDErrorCode::COPYBACK_FAILED Programming failed
-    * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::PROGRAM_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT The source read or the program did not finish in time
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      *
@@ -447,8 +440,7 @@ public:
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
      * @retval NANDErrorCode::INVALID_PARAMETER Buffer too small
      * @retval NANDErrorCode::PROGRAM_FAILED Programming failed
-    * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::PROGRAM_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT The source read or the program did not finish in time
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      */
@@ -778,8 +770,7 @@ private:
      * @retval NANDErrorCode::NOT_INITIALIZED Driver not initialized
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
      * @retval NANDErrorCode::COPYBACK_FAILED Programming failed
-    * @retval NANDErrorCode::TIMEOUT Device not ready before the command was issued
-     * @retval NANDErrorCode::PROGRAM_TIMEOUT Device not finished executing the command after is has been issued
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
      *
      * @warning Same-plane constraint: source and destination blocks must
      *          both be even (plane 0) or both be odd (plane 1).

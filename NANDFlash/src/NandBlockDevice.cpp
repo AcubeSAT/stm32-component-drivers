@@ -73,19 +73,10 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::initialize() {
     return {};
 }
 
-bool NandBlockDevice::isRecoverableFault(NANDErrorCode error) {
-    switch (error) {
-        case NANDErrorCode::PROGRAM_FAILED:
-            [[fallthrough]];
-        case NANDErrorCode::PROGRAM_TIMEOUT:
-            [[fallthrough]];
-        case NANDErrorCode::ERASE_FAILED:
-            [[fallthrough]];
-        case NANDErrorCode::ERASE_TIMEOUT:
-            return false;
-        default:
-            return true;
-    }
+bool NandBlockDevice::isBlockFailure(NANDErrorCode error) {
+    return (error == NANDErrorCode::PROGRAM_FAILED)
+           or (error == NANDErrorCode::ERASE_FAILED)
+           or (error == NANDErrorCode::TIMEOUT);
 }
 
 etl::expected<void, BlockDeviceError> NandBlockDevice::resetDieAfterFault(MT29F& die) {
@@ -217,7 +208,9 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
 
         auto programResult = targetDie.programPageWithSpare(address, pageData, programSpare);
 
-        if ((not programResult.has_value()) and isRecoverableFault(programResult.error())) {
+        const bool isBlockUnchanged = (not programResult.has_value()) and (not isBlockFailure(programResult.error()));
+
+        if (isBlockUnchanged) {
             if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
                 return etl::unexpected(resetResult.error());
             }
@@ -226,7 +219,7 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
         }
 
         if (not programResult.has_value()) {
-            if (not isRecoverableFault(programResult.error())) {
+            if (isBlockFailure(programResult.error())) {
                 if (const auto markResult = targetDie.markBadBlock(toLocalBlock(block)); not markResult.has_value()) {
                     return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
                 }
@@ -267,7 +260,9 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::eraseBlock(uint32_t block
 
     auto eraseResult = targetDie.eraseBlock(localBlock);
 
-    if ((not eraseResult.has_value()) and isRecoverableFault(eraseResult.error())) {
+    const bool isBlockUnchanged = (not eraseResult.has_value()) and (not isBlockFailure(eraseResult.error()));
+
+    if (isBlockUnchanged) {
         if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
             return etl::unexpected(resetResult.error());
         }
@@ -276,7 +271,7 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::eraseBlock(uint32_t block
     }
 
     if (not eraseResult.has_value()) {
-        if (not isRecoverableFault(eraseResult.error())) {
+        if (isBlockFailure(eraseResult.error())) {
             if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
                 return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
             }
