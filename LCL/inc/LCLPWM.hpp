@@ -9,7 +9,7 @@ public:
     /**
      * A variable to store the voltage setting.
      */
-    uint16_t voltageSetting = PWMDisableValue;
+    uint8_t voltageSetting = PWMDisableValue;
 
     /**
      * This variable will store the value to set dutyCycles to 0%.
@@ -32,7 +32,7 @@ public:
      * - High_Signal_Duration% = 1 - duty Cycle % (ex. 1 - 0.5 for CAMERA)
      * - 16 bits resolution
      */
-    enum PWMThreshold : uint16_t {
+    enum PWMThreshold : uint8_t {
         CAN = 72,
         NAND = 78,
         MRAM = 53,
@@ -83,7 +83,7 @@ public:
      * @param dutyCyclePercent PWMThreshold
      * @return LCLError on out of bounds
      */
-    etl::expected<void, LCLError> changeCurrentThreshold(uint16_t dutyCyclePercent);
+    etl::expected<void, LCLError> changeCurrentThreshold(uint8_t dutyCyclePercent);
 
     /**
      * Calculates the analogue voltage produced for a given duty cycle percentage.
@@ -92,7 +92,7 @@ public:
      * @param dutyCyclePercent The duty cycle percentage (0–100)
      * @return The corresponding voltage threshold in volts
      */
-    [[nodiscard]] static float calculateVoltageThreshold(uint16_t dutyCyclePercent) {
+    [[nodiscard]] static float calculateVoltageThreshold(uint8_t dutyCyclePercent) {
         return VMax * (1.0f - static_cast<float>(dutyCyclePercent) / static_cast<float>(PWMDisableValue));
     }
 
@@ -102,7 +102,7 @@ public:
      * @param senseResistance The effective current-sense resistance in ohms
      * @return The trip current threshold in amperes
      */
-    [[nodiscard]] static float calculateCurrentThreshold(uint16_t dutyCyclePercent, float senseResistance) {
+    [[nodiscard]] static float calculateCurrentThreshold(uint8_t dutyCyclePercent, float senseResistance) {
         return calculateVoltageThreshold(dutyCyclePercent) / senseResistance;
     }
 

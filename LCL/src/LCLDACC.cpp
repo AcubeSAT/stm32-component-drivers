@@ -33,7 +33,6 @@ etl::expected<void, LCLError> LCLDACC::enableLCL() {
         return {};
     } else {
         LOG_ERROR << "Failed to enable LCL due to DACC timeout";
-        lclStatus = false;
         return etl::unexpected<LCLError>(status.error());
     }
 }

@@ -35,7 +35,6 @@ etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::enableLCL() {
         lclStatus = true;
         return {};
     } else {
-        lclStatus = false;
         return etl::unexpected<LCLError>(status.error());
     }
 }
@@ -50,7 +49,7 @@ etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::disableLCL() {
 }
 
 template<PeripheralNumber PWMPeripheral>
-etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::changeCurrentThreshold(uint16_t dutyCyclePercent) {
+etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::changeCurrentThreshold(uint8_t dutyCyclePercent) {
     if (dutyCyclePercent <= PWMDisableValue) {
         voltageSetting = dutyCyclePercent;
         HAL_PWM::PWM_ChannelDutySet<PWMPeripheral>(pwmChannel,
