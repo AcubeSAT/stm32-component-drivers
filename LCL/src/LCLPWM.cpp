@@ -28,7 +28,7 @@ etl::expected<void, LCLError> LCLPWM<PWMPeripheral>::enableLCL() {
     vTaskDelay(pdMS_TO_TICKS(10));
 
     auto status = changeCurrentThreshold(voltageSetting);
-    if (status){
+    if (status) {
         PIO_PinWrite(setPin, false);
         vTaskDelay(pdMS_TO_TICKS(10));
         PIO_PinWrite(setPin, true);
