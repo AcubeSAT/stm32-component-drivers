@@ -1,54 +1,53 @@
 #include "MCP9808.hpp"
 #include "HAL_I2C.hpp"
 
-MCP9808::Error MCP9808::write(etl::span<uint8_t> data) {
-    return convertI2cError(HAL_I2C::writeRegister<PeripheralNumber>(I2CBusAddress, data));
+MCP9808::Error MCP9808::write(etl::span<uint8_t> message) {
+    return convertI2cError(HAL_I2C::writeRegister<PeripheralNumber>(I2CBusAddress, message));
 }
 
-MCP9808::Error MCP9808::read(etl::span<uint8_t> i2cData) {
-    return convertI2cError(HAL_I2C::readRegister<PeripheralNumber>(I2CBusAddress, i2cData));
+MCP9808::Error MCP9808::read(etl::span<uint8_t> readBuffer) {
+    return convertI2cError(HAL_I2C::readRegister<PeripheralNumber>(I2CBusAddress, readBuffer));
 };
 
-MCP9808::Error MCP9808::writeReadRaw(Register address, etl::span<uint8_t> i2cData) {
-    etl::array<uint8_t, 1> data{static_cast<uint8_t>(address)};
-    return convertI2cError(HAL_I2C::writeReadRegister<PeripheralNumber>(I2CBusAddress, data, i2cData));
+MCP9808::Error MCP9808::writeReadRaw(Register address, etl::span<uint8_t> readBuffer) {
+    etl::array<uint8_t, 1> registerAddress{static_cast<uint8_t>(address)};
+    return convertI2cError(HAL_I2C::writeReadRegister<PeripheralNumber>(I2CBusAddress, registerAddress, readBuffer));
 }
 
-MCP9808::Error MCP9808::writeRead(Register address, etl::array<uint8_t, 2>& i2cData) {
-    if (auto error = writeReadRaw(address, i2cData); error != Error::NONE) {
+MCP9808::Error MCP9808::writeRead(Register address, etl::span<uint8_t, 2> readBuffer) {
+    if (auto error = writeReadRaw(address, readBuffer); error != Error::NONE) {
         return error;
     }
 
     if (address == Register::REG_RESOLUTION) {
-        i2cData[1] = 0;
+        readBuffer[1] = 0;
     }
     return Error::NONE;
 }
 
-
-MCP9808::Error MCP9808::setRegister(Register address, Mask mask, uint16_t setting) {
-    etl::array<uint8_t, 2> data;
-    const auto WriteReadError = writeRead(address, data);
-    if (WriteReadError != Error::NONE)
-        return WriteReadError;
-    const uint16_t Previous = (static_cast<uint16_t>(data[0]) << 8) | static_cast<uint16_t>(data[1]);
-    const uint16_t NewSetting = (static_cast<uint16_t>(mask) & Previous) | setting;
+MCP9808::Error MCP9808::writeRegisterValue(Register address, uint16_t value) {
+    const auto LowByte = static_cast<uint8_t>(value);
 
     if (address == Register::REG_RESOLUTION) {
-        etl::array<uint8_t, 2> data = {static_cast<uint8_t>(address),
-                                                                           static_cast<uint8_t>(NewSetting & 0x00FF)};
-        if (auto error = write(etl::span<uint8_t>(data)); error != Error::NONE)
-            return error;
-    } else {
-        etl::array<uint8_t, 3> data = {static_cast<uint8_t>(address),
-                                                                           static_cast<uint8_t>((NewSetting >> 8) &
-                                                                                                0x00FF),
-                                                                           static_cast<uint8_t>(NewSetting & 0x00FF)};
-        if (auto error = write(etl::span<uint8_t>(data)); error != Error::NONE)
-            return error;
+        etl::array<uint8_t, 2> message = {static_cast<uint8_t>(address), LowByte};
+        return write(message);
     }
 
-    return Error::NONE;
+    const auto HighByte = static_cast<uint8_t>(value >> ByteShift);
+    etl::array<uint8_t, 3> message = {static_cast<uint8_t>(address), HighByte, LowByte};
+    return write(message);
+}
+
+MCP9808::Error MCP9808::setRegister(Register address, Mask mask, uint16_t setting) {
+    etl::array<uint8_t, 2> currentValue = {};
+    if (auto error = writeRead(address, currentValue); error != Error::NONE) {
+        return error;
+    }
+
+    const uint16_t Previous = combineBytes(currentValue);
+    const uint16_t NewSetting = (static_cast<uint16_t>(mask) & Previous) | setting;
+
+    return writeRegisterValue(address, NewSetting);
 }
 
 MCP9808::Error MCP9808::setHysteresisTemperature(MCP9808::HysteresisTemperatureOptions option) {
@@ -59,16 +58,6 @@ MCP9808::Error MCP9808::setHysteresisTemperature(MCP9808::HysteresisTemperatureO
 MCP9808::Error MCP9808::setLowPowerMode(MCP9808::LowPowerMode setting) {
     return setRegister(Register::REG_CONFIG, Mask::SHDN_MASK,
                        static_cast<std::underlying_type_t<LowPowerMode>>(setting));
-}
-
-MCP9808::Error MCP9808::setCriticalTemperatureLock(MCP9808::CriticalTemperatureRegisterLock setting) {
-    return setRegister(Register::REG_CONFIG, Mask::TCRIT_LOCK_MASK,
-                       static_cast<std::underlying_type_t<CriticalTemperatureRegisterLock>>(setting));
-
-}
-
-MCP9808::Error MCP9808::setTemperatureWindowLock(MCP9808::TemperatureWindowLock setting) {
-    return setRegister(Register::REG_CONFIG, Mask::WINLOCK_MASK, static_cast<std::underlying_type_t<TemperatureWindowLock>>(setting));
 }
 
 MCP9808::Error MCP9808::clearInterrupts() {
@@ -92,7 +81,7 @@ MCP9808::Error MCP9808::setAlertMode(MCP9808::AlertMode setting) {
 }
 
 MCP9808::Error MCP9808::setResolution(MCP9808::MeasurementResolution setting) {
-    return setRegister(Register::REG_RESOLUTION, Mask::RES_MASK, static_cast<std::underlying_type_t<MeasurementResolution>>(setting) /*<< 8*/);
+    return setRegister(Register::REG_RESOLUTION, Mask::RES_MASK, static_cast<std::underlying_type_t<MeasurementResolution>>(setting));
 }
 
 etl::expected<float, MCP9808::Error> MCP9808::getTemperature() {
@@ -100,24 +89,21 @@ etl::expected<float, MCP9808::Error> MCP9808::getTemperature() {
 }
 
 etl::expected<float, MCP9808::Error> MCP9808::getTemperature(Register reg) {
-    etl::array<uint8_t, 2> data = {};
-    if (auto error = writeRead(reg, data); error != Error::NONE)
+    etl::array<uint8_t, 2> registerBytes = {};
+    if (auto error = writeRead(reg, registerBytes); error != Error::NONE) {
         return etl::unexpected(error);
-
-    uint8_t UpperByte = data[0] & TempUpperByteMask;
-    const uint8_t LowerByte = data[1];
-
-    if ((UpperByte & TempSignBitMask) != 0) {
-        UpperByte &= TempValueMask;
-        const float IntPart = static_cast<float>(UpperByte) * TempConvFactor;
-        const float FracPart = static_cast<float>(LowerByte) / TempConvFactor;
-        const float Magnitude = IntPart + FracPart;
-        return -(TempNegativeOffset - Magnitude);
     }
 
-    const float IntPart = static_cast<float>(UpperByte) * TempConvFactor;
-    const float FracPart = static_cast<float>(LowerByte) / TempConvFactor;
-    return IntPart + FracPart;
+    return convertToCelsius(combineBytes(registerBytes));
+}
+
+uint16_t MCP9808::combineBytes(etl::span<const uint8_t, 2> bytes) {
+    return (static_cast<uint16_t>(bytes[0]) << ByteShift) | static_cast<uint16_t>(bytes[1]);
+}
+
+float MCP9808::convertToCelsius(uint16_t registerValue) {
+    const auto SignedCounts = static_cast<int16_t>(registerValue << TemperatureSignShift);
+    return static_cast<float>(SignedCounts) / TemperatureCountsPerDegree;
 }
 
 etl::expected<float, MCP9808::Error> MCP9808::getCriticalTemperatureLimit() {
@@ -133,21 +119,23 @@ etl::expected<float, MCP9808::Error> MCP9808::getLowerTemperatureLimit() {
 }
 
 MCP9808::Error MCP9808::isDeviceConnected() {
-    etl::array<uint8_t, 2> data = {};
-    if (auto error = writeRead(Register::REG_MFGID, data); error != Error::NONE)
+    etl::array<uint8_t, 2> registerBytes = {};
+    if (auto error = writeRead(Register::REG_MFGID, registerBytes); error != Error::NONE) {
         return error;
+    }
 
-    const uint16_t ReadValue = (static_cast<uint16_t>(data[0]) << 8) | static_cast<uint16_t>(data[1]);
+    const uint16_t ReadValue = combineBytes(registerBytes);
 
-    if (ReadValue == ManufacturerID)
+    if (ReadValue == ManufacturerID) {
         return Error::NONE;
-    else
-        return Error::ID_READ_WAS_WRONG;
+    }
+    return Error::ID_READ_WAS_WRONG;
 }
 
 MCP9808::Error MCP9808::setTemperatureLimit(Register reg, float temp) {
-    if (temp < MinTemperatureLimit || temp > MaxTemperatureLimit)
+    if (temp < MinTemperatureLimit || temp > MaxTemperatureLimit) {
         return Error::INVALID_PARAMS;
+    }
     return setRegister(reg, Mask::CLEAR_MASK, floatToCustomFormat(temp));
 }
 
@@ -172,11 +160,11 @@ MCP9808::Error MCP9808::disableLowPowerMode() {
 }
 
 MCP9808::Error MCP9808::enableCriticalTemperatureLock() {
-    return setCriticalTemperatureLock(CriticalTemperatureRegisterLock::TCRIT_LOCK_ENABLE);
+    return setRegister(Register::REG_CONFIG, Mask::TCRIT_LOCK_MASK, CriticalTemperatureLockBit);
 }
 
 MCP9808::Error MCP9808::enableTemperatureWindowLock() {
-    return setTemperatureWindowLock(TemperatureWindowLock::WINLOCK_ENABLE);
+    return setRegister(Register::REG_CONFIG, Mask::WINLOCK_MASK, TemperatureWindowLockBit);
 }
 
 MCP9808::Error MCP9808::enableAlertControl() {
@@ -213,28 +201,15 @@ MCP9808::Error MCP9808::setAlertModeInterrupt() {
 
 uint16_t MCP9808::floatToCustomFormat(float value) {
     constexpr auto TempRegisterMask = static_cast<std::underlying_type_t<Mask>>(Mask::TUPPER_TLOWER_TCRIT_MASK);
-
-    float IntPartFloat = 0.0f;
-    const float FractPart = std::modf(value, &IntPartFloat);
-
-    const auto IntPartBits = static_cast<uint16_t>(std::abs(IntPartFloat));
-    uint16_t Result = (IntPartBits << FloatConvShift1) & FloatConvIntMask;
-
-    auto FractHundredths = static_cast<uint16_t>(std::abs(FractPart * FloatConvFractBase));
-
-    Result |= (FractHundredths / FloatConvFractDiv1) << FloatConvShift2;
-    FractHundredths %= FloatConvFractDiv1;
-    Result |= (FractHundredths / FloatConvFractDiv2) << FloatConvShift3;
-    Result &= TempRegisterMask;
-
-    const uint16_t SignedResult = (value > 0.f) ? Result : (~Result + 1);
-    return SignedResult & TempRegisterMask;
+    const auto LimitSteps = static_cast<int16_t>(value * LimitStepsPerDegree);
+    return (static_cast<uint16_t>(LimitSteps) << LimitShift) & TempRegisterMask;
 }
+
 MCP9808::Error MCP9808::convertI2cError(HAL_I2C::I2CError error) {
     switch (error) {
     case HAL_I2C::I2CError::NONE:
         return MCP9808::Error::NONE;
-        case HAL_I2C::I2CError::BUSY:
+    case HAL_I2C::I2CError::BUSY:
         return MCP9808::Error::I2C_BUSY;
     case HAL_I2C::I2CError::TIMEOUT:
         return MCP9808::Error::I2C_TIMEOUT;

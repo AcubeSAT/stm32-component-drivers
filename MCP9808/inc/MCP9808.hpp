@@ -37,7 +37,9 @@ public:
      * @see I2cAddress
      * @param i2cUserAddress user selectable address
      */
-    explicit MCP9808(uint8_t i2cUserAddress) : I2cUserAddress(i2cUserAddress) {}
+    explicit MCP9808(uint8_t i2cUserAddress)
+        : I2cUserAddress(i2cUserAddress),
+          I2CBusAddress((I2CBaseAddress & I2CUserAddressMask) | i2cUserAddress) {}
 
     /**
      * Hysteresis temperature options.
@@ -61,21 +63,7 @@ public:
 
     /**
      * Specifies the type of error occurred in reading and writing operations
-     *
-     * note : ID_READ_WAS_WRONG refers to when the Manufacturer ID was read but instead of 0x54,
-     * a random non zero value is read, possibly due to a bit flip
      */
-
-    /*enum class Error : uint8_t {
-        ERROR_NONE = TWIHS_ERROR_NONE,
-        ERROR_NACK = TWIHS_ERROR_NACK,
-        READ_REQUEST_FAILED,
-        WRITE_REQUEST_FAILED,
-        ID_READ_WAS_WRONG,
-        ID_READ_FAILED,
-        TIMEOUT
-    };*/
-
     enum class Error {
         NONE,
         /**
@@ -278,18 +266,14 @@ private:
     };
 
     /**
-     * Critical temperature register locking options.
+     * CONFIG register bit that locks the critical temperature (TCRIT) register (datasheet Register 5-2, bit 7).
      */
-    enum class CriticalTemperatureRegisterLock : uint16_t {
-        TCRIT_LOCK_ENABLE = 0x80
-    };
+    static constexpr uint16_t CriticalTemperatureLockBit = 0x80;
 
     /**
-     * T_upper and T_lower temperature window locking options.
+     * CONFIG register bit that locks the T_UPPER and T_LOWER registers (datasheet Register 5-2, bit 6).
      */
-    enum class TemperatureWindowLock : uint16_t {
-        WINLOCK_ENABLE = 0x40
-    };
+    static constexpr uint16_t TemperatureWindowLockBit = 0x40;
 
     /**
      * Every output control option.
@@ -356,7 +340,7 @@ private:
     /**
      * User defined I2C address bits A2-A1-A0, see datasheet for acceptable values
      */
-    const uint8_t I2cUserAddress = 0x00;
+    const uint8_t I2cUserAddress;
 
     /**
      * Configuration masks
@@ -382,47 +366,44 @@ private:
     static constexpr uint8_t I2CBaseAddress = 0x18u;
 
     /**
-     * Bit mask to enable changes only to addresses of bits 2-4 which are user-settable.
+     * Bit mask that keeps the manufacturer-defined bits of the bus address and clears the user-settable bits A2-A1-A0.
      */
-    static constexpr uint8_t I2CUserAddressMask = 0x78u;
+    static constexpr uint8_t I2CUserAddressMask = 0b01111000u;
 
     /**
      * Custom bus address for usage in read-write requests.
      */
-    const uint8_t I2CBusAddress = static_cast<uint16_t>(I2CBaseAddress & I2CUserAddressMask |
-                                                          I2cUserAddress);
+    const uint8_t I2CBusAddress;
 
     /**
      * Manufacturer's ID.
      */
     static constexpr uint8_t ManufacturerID = 0x54u;
 
-    static constexpr uint8_t TempUpperByteMask = 0x1F;
+    /**
+     * Left shift that drops the three alert flags (bits 15-13) of a temperature register and moves its sign bit to bit 15.
+     */
+    static constexpr uint8_t TemperatureSignShift = 3;
 
-    static constexpr uint8_t TempLowerByteMask = 0xFF;
+    /**
+     * Counts per degree Celsius once a temperature register is shifted by TemperatureSignShift: 16 counts in the
+     * register (1/16 degree steps) times 2^3 from the shift.
+     */
+    static constexpr float TemperatureCountsPerDegree = 128.0f;
 
-    static constexpr uint8_t TempSignBitMask = 0x10;
+    /**
+     * Steps per degree Celsius of the temperature limit registers, which have a resolution of 0.25 degrees.
+     */
+    static constexpr float LimitStepsPerDegree = 4.0f;
 
-    static constexpr uint8_t TempValueMask = 0x0F;
+    /**
+     * Position of the 0.25 degree bit in a limit register.
+     */
+    static constexpr uint8_t LimitShift = 2;
 
-    static constexpr float TempConvFactor = 16.0f;
-
-    static constexpr float TempNegativeOffset = 256.0f;
-
-    static constexpr uint16_t FloatConvIntMask = 0x0FFC;
-
-    static constexpr float FloatConvFractBase = 100.0f;
-
-    static constexpr uint16_t FloatConvFractDiv1 = 50;
-
-    static constexpr uint16_t FloatConvFractDiv2 = 25;
-
-    static constexpr uint8_t FloatConvShift1 = 4;
-
-    static constexpr uint8_t FloatConvShift2 = 3;
-
-    static constexpr uint8_t FloatConvShift3 = 2;
-
+    /**
+     * Number of bits in a byte, used to combine two bytes into a register value and to split it again.
+     */
     static constexpr uint8_t ByteShift = 8;
 
     /**
@@ -452,20 +433,6 @@ private:
      * @return an error code
      */
     Error setLowPowerMode(LowPowerMode setting);
-
-    /**
-     * Set locking status of the critical temperature (TCRIT) register
-     * @param setting the desired critical temperature locking option
-     * @return an error code
-     */
-    Error setCriticalTemperatureLock(CriticalTemperatureRegisterLock setting);
-
-    /**
-     * Set locking status of the temperature window (T_UPPER, T_LOWER) registers
-     * @param setting the desired locking status option
-     * @return an error code
-     */
-    Error setTemperatureWindowLock(TemperatureWindowLock setting);
 
     /**
      * Enable or disable alert control mode.
@@ -501,36 +468,45 @@ private:
      * Write a value to a register. Microchip-specific functions are used.
      * NOTE: this writes data as they are, so be careful!
      *
-     * @param data the data octets to be written
+     * @param message the register address followed by the data octets to be written
      * @return an error code
      */
-    Error write(etl::span<uint8_t> data);
+    Error write(etl::span<uint8_t> message);
 
     /**
      * Read a value from a register. About register reading operations
      * in MCP9808, refer to documentation page 21, figure 5.3. Microchip-specific functions are used.
+     * @param readBuffer the buffer filled with the octets read from the sensor
+     * @return an error code
+     */
+    Error read(etl::span<uint8_t> readBuffer);
+
+    /**
+     * Completes a write operation and then a read operation
+     * Used only for reading from a register, not for changing a setting
+     * @param address the address of the register to read
+     * @param readBuffer the buffer filled with the octets read from the register
+     * @return Error if the I2C communication fails or data received is unprecedented.
+     */
+    Error writeReadRaw(Register address, etl::span<uint8_t> readBuffer);
+
+    /**
+     * Completes a write operation and then a read operation
+     * Used only for reading from a register, not for changing a setting
+     * @param address the address of the register to read
+     * @param readBuffer filled with the two octets of the register, most significant first. The resolution register
+     * has only one octet, so for it the second one is set to 0.
+     * @return Error if the I2C communication fails or data received is unprecedented.
+     */
+    Error writeRead(Register address, etl::span<uint8_t, 2> readBuffer);
+
+    /**
+     * Write a whole new value to a register, replacing the previous one.
      * @param address the address of the desired register
-     * @return the result or an error
+     * @param value the new value. Only its low byte is sent to the resolution register, which is 8 bits wide.
+     * @return an error code
      */
-    Error read(etl::span<uint8_t> i2cData);
-
-    /**
-     * Completes a write operation and then a read operation
-     * Used only for reading from a register, not for changing a setting
-     * @param address
-     * @param i2cData
-     * @return Error if the I2C communication fails or data received is unprecedented.
-     */
-    Error writeReadRaw(Register address, etl::span<uint8_t> i2cData);
-
-    /**
-     * Completes a write operation and then a read operation
-     * Used only for reading from a register, not for changing a setting
-     * @param address
-     * @return Error if the I2C communication fails or data received is unprecedented.
-     * @return uint8_t array with either temperature or resolution data
-     */
-    Error writeRead(Register address, etl::array<uint8_t, 2>& i2cData);
+    Error writeRegisterValue(Register address, uint16_t value);
 
     /**
      * Safely change a setting on the register
@@ -547,8 +523,22 @@ private:
     Error setRegister(Register address, Mask mask, uint16_t setting);
 
     /**
+     * Combines the two octets read from a register into its 16-bit value.
+     * @param bytes the octets of the register, most significant first
+     * @return the 16-bit value of the register
+     */
+    static uint16_t combineBytes(etl::span<const uint8_t, 2> bytes);
+
+    /**
+     * Converts the value of a TEMP, TUPPER, TLOWER or TCRIT register to degrees Celsius.
+     * @param registerValue the 16-bit value of the register
+     * @return the temperature in Celsius
+     */
+    static float convertToCelsius(uint16_t registerValue);
+
+    /**
      * Converts floating point number to the binary representation
-     * specified at page 22 of the datasheet.
+     * specified at page 22 of the datasheet. Values between two 0.25 degree steps are rounded towards zero.
      *
      * @param value the floating point number to be converted
      * @return the binary representation
