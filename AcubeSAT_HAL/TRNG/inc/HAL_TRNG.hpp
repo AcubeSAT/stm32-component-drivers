@@ -7,7 +7,7 @@
 /**
  * @brief Non-blocking driver for the True Random Number Generator (datasheet Section 55).
  *
- * None of these functions wait. See HAL_TRNG_Helpers.hpp for blocking versions.
+ * See HAL_TRNG_Helpers.hpp for blocking versions.
  */
 namespace HAL_TRNG {
     /**
@@ -39,9 +39,15 @@ namespace HAL_TRNG {
     /**
      * @brief Get a new random value, if one is available.
      *
-     * TRNG_ISR is read again after TRNG_ODATA: a value completed between the first
-     * status read and the data read would otherwise leave DATRDY set, and the next
-     * call would return the same value again.
+     * Reading TRNG_ISR clears DATRDY, but reading TRNG_ODATA does not. A new value
+     * generated between the two reads would leave DATRDY set for a value that was
+     * already taken, and the next call would return it again. To prevent that,
+     * TRNG_ISR is read a second time, with interrupts disabled for the few cycles
+     * that the reads take:
+     *  - DATRDY is clear the second time: the value is returned.
+     *  - DATRDY is set and TRNG_ODATA is unchanged: the value is returned once.
+     *  - DATRDY is set and TRNG_ODATA changed: two new values arrived. The first is
+     *    returned, and the second is kept and returned by the next call.
      *
      * Not safe to call from several tasks at once.
      *
@@ -51,6 +57,8 @@ namespace HAL_TRNG {
 
     /**
      * @brief Stop the generator and disable its peripheral clock.
+     *
+     * A value kept by getValue() is discarded.
      */
     void stop();
 }
