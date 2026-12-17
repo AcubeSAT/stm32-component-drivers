@@ -4,7 +4,11 @@
 #include "FreeRTOS.h"
 
 /**
- * Blocking helpers on top of the TRNG driver. They use vTaskDelay().
+ * Blocking helpers on top of the TRNG driver.
+ *
+ * Both helpers must be called from a task, as vTaskDelay() does not work before
+ * vTaskStartScheduler(). Do not read values until startAndWarmUp() has returned:
+ * getValueBlocking() and getValue() would return warm-up values.
  */
 namespace HAL_TRNG {
     /**
@@ -18,7 +22,6 @@ namespace HAL_TRNG {
      * @brief Start the TRNG and block for the warm-up time.
      *
      * Call once and leave the TRNG running, as every start costs WarmUpTimeMs.
-     * The first value is discarded, so that nothing from the warm-up is returned.
      */
     void startAndWarmUp();
 

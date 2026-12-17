@@ -19,7 +19,7 @@ namespace HAL_TRNG {
 
     /**
      * Minimum time the TRNG must be enabled before its output is used
-     * (TRNGWUP, datasheet Section 58.13.1.15). The driver does not enforce it.
+     * (TRNGWUP, datasheet Section 57.13.1.15). The driver does not enforce it.
      */
     inline constexpr uint32_t WarmUpTimeMs = 100;
 

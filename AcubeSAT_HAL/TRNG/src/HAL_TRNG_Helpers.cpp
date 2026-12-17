@@ -6,7 +6,6 @@ namespace HAL_TRNG {
     void startAndWarmUp() {
         start();
         vTaskDelay(pdMS_TO_TICKS(WarmUpTimeMs) + 1);
-        static_cast<void>(getValue());
     }
 
     etl::expected<uint32_t, Error> getValueBlocking() {
