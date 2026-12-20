@@ -15,7 +15,7 @@
  *
  * @note    Spare area layout version field: one version byte,
  *          written redundantly in VersionCopyCount (4) consecutive spare bytes
- *          (absolute NAND columns 8528-8531, directly after the parity area).
+ *          (absolute NAND columns 8193-8196, directly after the bad block marker).
  *          A version field is accepted only if at least
  *          VersionAcceptanceThreshold (3) of the 4 copies are identical.
  *

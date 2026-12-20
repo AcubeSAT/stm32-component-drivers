@@ -53,8 +53,9 @@ using BusLockDelegate = etl::delegate<void()>;
  *          Per page on flash layout:
  *          - columns 0-8191: data area
  *          - column 8192: bad block marker, always programmed 0xFF
- *          - columns 8193-8527: 335B BCH parity
- *          - columns 8528-8531: spare area layout version, 4 redundant copies
+ *          - columns 8193-8200: spare area layout version field (4 redundant copies,
+ *            then 4 bytes programmed 0xFF)
+ *          - columns 8201-8535: 335B BCH parity
  *
  *          A driver fault that changed nothing on the chip (for example a
  *          chip that is still busy before the command or a read that timed
@@ -79,11 +80,12 @@ public:
 
     /* ============= Spare area layout ============= */
 
-    static constexpr size_t MarkerOffset = 0U;  /*!< Bad block marker */
-    static constexpr size_t ParityOffset = 1U;  /*!< 335B BCH parity */
-    static constexpr size_t VersionOffset = ParityOffset + NandEcc::ParityBytesPerPage; /*!< 4 redundant spare area layout version copies */
-    static constexpr size_t SpareUsedBytes = VersionOffset + NandEcc::VersionCopyCount; /*!< 340B, spare bytes transferred with every page read and program */
+    static constexpr size_t MarkerOffset = 0U;   /*!< Bad block marker */
+    static constexpr size_t VersionOffset = 1U;  /*!< Spare area layout version field, 8 bytes in every layout */
+    static constexpr size_t ParityOffset = 9U;   /*!< 335B parity field */
+    static constexpr size_t SpareUsedBytes = ParityOffset + NandEcc::ParityBytesPerPage; /*!< 344B, spare bytes transferred with every page read and program */
 
+    static_assert(VersionOffset + NandEcc::VersionCopyCount <= ParityOffset);
     static_assert(NandEcc::DataBytesPerPage == MT29F::DataBytesPerPage);
     static_assert(SpareUsedBytes <= MT29F::SpareBytesPerPage);
     static_assert(BlockSize % PageSize == 0U);

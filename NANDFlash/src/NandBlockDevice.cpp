@@ -42,7 +42,7 @@ NandBlockDevice::NandBlockDevice(etl::span<const DieConfiguration> dieConfigurat
         dies.emplace_back(dieConfiguration.chipSelect, dieConfiguration.readyBusyPin, dieConfiguration.writeProtectPin, yieldDelegate);
     }
 
-    programSpare[MarkerOffset] = NandEcc::ErasedByte;
+    programSpare.fill(NandEcc::ErasedByte);
     etl::fill_n(programSpare.begin() + VersionOffset, NandEcc::VersionCopyCount, NandEcc::SpareAreaLayoutVersion);
 }
 
