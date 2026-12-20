@@ -16,8 +16,8 @@ enum class NANDErrorCode : uint8_t {
                                  after a program or erase the page or block state is unknown */
     ADDRESS_OUT_OF_BOUNDS,  /*!< LUN, block, page, or column address exceeds device limits */
     DEVICE_BUSY,            /*!< Device busy (RDY=0 or ARDY=0) */
-    PROGRAM_FAILED,         /*!< Program operation failed (FAIL or FAILC bit set in status) */
-    ERASE_FAILED,           /*!< Erase operation failed (FAIL or FAILC bit set in status) */
+    PROGRAM_FAILED,         /*!< Program operation failed (FAIL bit set in status) */
+    ERASE_FAILED,           /*!< Erase operation failed (FAIL bit set in status) */
     WRITE_PROTECTED,        /*!< Device is write-protected (WP# asserted or status WP bit clear) */
     INVALID_PARAMETER,      /*!< Invalid parameter (size exceeds page, invalid block marker value) */
     NOT_INITIALIZED,        /*!< Driver not initialized */
@@ -499,8 +499,6 @@ private:
 
     static constexpr uint8_t StatusFail = 0x01U;           /*!< Program/Erase operation failed */
 
-    static constexpr uint8_t StatusFailCommand = 0x02U;   /*!< Program/Erase command failed */
-
     static constexpr uint8_t StatusArrayReady = 0x20U;    /*!< Array ready */
 
     static constexpr uint8_t StatusReady = 0x40U;         /*!< Device ready */
@@ -893,13 +891,13 @@ private:
      *
      * @param status Status register value
      *
-     * @retval true if FAIL or FAILC bits are set
+     * @retval true if the FAIL bit is set
      * @retval false otherwise
      *
      * @note This is only valid for Program/Erase operations.
      */
     [[nodiscard]] static bool hasOperationFailed(uint8_t status) {
-        return (status & (StatusFail | StatusFailCommand)) != 0U;
+        return (status & StatusFail) != 0U;
     }
 
     /**
