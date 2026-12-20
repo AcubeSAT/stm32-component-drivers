@@ -194,6 +194,17 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
     }
 
     MT29F& targetDie = getDie(block);
+    const uint16_t localBlock = toLocalBlock(block);
+
+    const auto badBlockResult = targetDie.isBlockBad(localBlock);
+
+    if (not badBlockResult.has_value()) {
+        return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+    }
+
+    if (badBlockResult.value()) {
+        return etl::unexpected(BlockDeviceError::BAD_BLOCK);
+    }
 
     const etl::span<uint8_t, NandEcc::ParityBytesPerPage> parity{programSpare.data() + ParityOffset,
                                                                  NandEcc::ParityBytesPerPage};
@@ -220,7 +231,7 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
 
         if (not programResult.has_value()) {
             if (isBlockFailure(programResult.error())) {
-                if (const auto markResult = targetDie.markBadBlock(toLocalBlock(block)); not markResult.has_value()) {
+                if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
                     return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
                 }
 

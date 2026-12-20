@@ -160,10 +160,11 @@ public:
      *
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Bounds/alignment violated
-     * @retval BlockDeviceError::BAD_BLOCK A page failed to program or timed
-     *         out after confirm
-     * @retval BlockDeviceError::DRIVER_ERROR The failed block could not be
-     *         marked as bad or the die could not be reset after a driver fault
+     * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or a page
+     *         failed to program / timed out after confirm
+     * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
+     *         the failed block could not be marked as bad or the die could
+     *         not be reset after a driver fault
      * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> programPages(uint32_t block, size_t offset, etl::span<const uint8_t> data);
