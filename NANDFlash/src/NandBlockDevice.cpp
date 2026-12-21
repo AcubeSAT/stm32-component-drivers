@@ -230,6 +230,12 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
         }
 
         if (not programResult.has_value()) {
+            if (programResult.error() == NANDErrorCode::TIMEOUT) {
+                if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
+                    return etl::unexpected(resetResult.error());
+                }
+            }
+
             if (isBlockFailure(programResult.error())) {
                 if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
                     return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
@@ -282,6 +288,12 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::eraseBlock(uint32_t block
     }
 
     if (not eraseResult.has_value()) {
+        if (eraseResult.error() == NANDErrorCode::TIMEOUT) {
+            if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
+                return etl::unexpected(resetResult.error());
+            }
+        }
+
         if (isBlockFailure(eraseResult.error())) {
             if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
                 return etl::unexpected(BlockDeviceError::DRIVER_ERROR);

@@ -163,10 +163,11 @@ public:
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Bounds/alignment violated
      * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or a page
-     *         failed to program / timed out after confirm
+     *         failed to program / timed out after confirm on a die that
+     *         answers the reset
      * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
      *         the failed block could not be marked as bad or the die could
-     *         not be reset after a driver fault
+     *         not be reset after a driver fault or a timeout
      * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> programPages(uint32_t block, size_t offset, etl::span<const uint8_t> data);
@@ -179,10 +180,10 @@ public:
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Block out of range
      * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or the erase
-     *         failed / timed out after confirm
+     *         failed / timed out after confirm on a die that answers the reset
      * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
      *         the failed block could not be marked as bad or the die could
-     *         not be reset after a driver fault
+     *         not be reset after a driver fault or a timeout
      * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> eraseBlock(uint32_t block);
@@ -309,7 +310,10 @@ private:
     [[nodiscard]] static bool isBlockFailure(NANDErrorCode error);
 
     /**
-     * @brief Reset one die after a driver fault that is not a block failure and count the reset.
+     * @brief Reset one die after a driver fault or a timeout and count the reset.
+     *
+     * @details After a timeout the reset also tells a failed block (the die
+     *          answers) from a failed die (it does not).
      *
      * @param die The die whose operation failed
      *
