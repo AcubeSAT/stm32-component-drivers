@@ -73,6 +73,26 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::initialize() {
     return {};
 }
 
+etl::expected<void, BlockDeviceError> NandBlockDevice::resetDies() {
+    if (not isInitialized) {
+        return etl::unexpected(BlockDeviceError::NOT_INITIALIZED);
+    }
+
+    for (MT29F& die : dies) {
+        BusGuard lock{*this};
+
+        if (const auto resetResult = die.reset(); not resetResult.has_value()) {
+            return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+        }
+
+        if (not die.hasExpectedDeviceId()) {
+            return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+        }
+    }
+
+    return {};
+}
+
 bool NandBlockDevice::isBlockFailure(NANDErrorCode error) {
     return (error == NANDErrorCode::PROGRAM_FAILED)
            or (error == NANDErrorCode::ERASE_FAILED)
@@ -80,7 +100,7 @@ bool NandBlockDevice::isBlockFailure(NANDErrorCode error) {
 }
 
 etl::expected<void, BlockDeviceError> NandBlockDevice::resetDieAfterFault(MT29F& die) {
-    dieResetCount++;
+    faultResetCount++;
 
     if (const auto resetResult = die.reset(); not resetResult.has_value()) {
         return etl::unexpected(BlockDeviceError::DRIVER_ERROR);

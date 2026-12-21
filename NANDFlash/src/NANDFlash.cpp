@@ -157,6 +157,14 @@ void MT29F::readDeviceID(etl::span<uint8_t, 5> id) {
     busyWaitNanoseconds(TrhwNs);
 }
 
+bool MT29F::hasExpectedDeviceId() {
+    etl::array<uint8_t, 5> deviceId;
+
+    readDeviceID(deviceId);
+
+    return etl::equal(ExpectedDeviceId.begin(), ExpectedDeviceId.end(), deviceId.begin());
+}
+
 void MT29F::readONFISignature(etl::span<uint8_t, 4> signature) {
     sendCommand(Commands::READID);
     
@@ -437,11 +445,7 @@ etl::expected<void, NANDErrorCode> MT29F::initialize() {
         return resetResult;
     }
 
-    etl::array<uint8_t, 5> deviceId;
-    
-    readDeviceID(deviceId);
-
-    if (not etl::equal(ExpectedDeviceId.begin(), ExpectedDeviceId.end(), deviceId.begin())) {
+    if (not hasExpectedDeviceId()) {
         LOG_ERROR << "NAND: Device ID mismatch";
     }
 

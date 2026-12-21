@@ -119,6 +119,19 @@ public:
     [[nodiscard]] etl::expected<void, BlockDeviceError> initialize();
 
     /**
+     * @brief Reset every die and check its device ID.
+     *
+     * @details For the owner of the NAND supply: RESET must be the first command
+     *          after the supply came back. The bad block table is kept.
+     *
+     * @return Success (empty expected) or specific error code
+     * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
+     * @retval BlockDeviceError::DRIVER_ERROR A die did not come back from the reset or
+     *         answered with a wrong device ID
+     */
+    [[nodiscard]] etl::expected<void, BlockDeviceError> resetDies();
+
+    /**
      * @brief Number of logical erase blocks.
      * 
      * @note 0 if the DieConfiguration span size was invalid.
@@ -213,9 +226,11 @@ public:
 
     /**
      * @brief Number of die resets made after a driver fault since construction.
+     *
+     * @details Resets made by resetDies() are not counted.
      */
-    [[nodiscard]] uint32_t getDieResetCount() const {
-        return dieResetCount;
+    [[nodiscard]] uint32_t getFaultResetCount() const {
+        return faultResetCount;
     }
 
     /**
@@ -326,7 +341,7 @@ private:
     etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfiguration */
     const bool hasMismatchedBusDelegates;               /*!< Only one of lockBus/unlockBus was bound at construction */
     bool isInitialized = false;
-    uint32_t dieResetCount = 0U;                        /*!< Die resets made after a driver fault */
+    uint32_t faultResetCount = 0U;                      /*!< Die resets made after a driver fault */
 
     const BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
     const BusLockDelegate unlockBus; /*!< Releases the shared bus lock */

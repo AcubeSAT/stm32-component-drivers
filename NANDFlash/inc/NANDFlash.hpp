@@ -164,6 +164,15 @@ public:
      */
     [[nodiscard]] etl::expected<void, NANDErrorCode> reset();
 
+    /**
+     * @brief Read the device ID and compare it with the ID of the MT29F64G08AFAAAWP.
+     *
+     * @return True if all five ID bytes match
+     *
+     * @note Thread Safety: Caller must hold external mutex.
+     */
+    [[nodiscard]] bool hasExpectedDeviceId();
+
 
     /* ================== Data Operations ================== */
 
