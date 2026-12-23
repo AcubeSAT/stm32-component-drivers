@@ -38,8 +38,7 @@ public:
      * @param i2cUserAddress user selectable address
      */
     explicit MCP9808(uint8_t i2cUserAddress)
-        : I2cUserAddress(i2cUserAddress),
-          I2CBusAddress((I2CBaseAddress & I2CUserAddressMask) | i2cUserAddress) {}
+        : I2CBusAddress((I2CBaseAddress & I2CUserAddressMask) | i2cUserAddress) {}
 
     /**
      * Hysteresis temperature options.
@@ -190,9 +189,8 @@ public:
     Error clearInterrupts();
 
     /**
-     * Set the measurement resolution. Since the bits of interest in are located in the less significant byte, and
-     * the High-Speed Two-Wired Interface (TWIHS) protocol reads MSB-first, while the register fits only 8 bits,
-     * the input is shifted by 8 bits to transfer the data bits to the MSB part and thus store them.
+     * Set the measurement resolution. The resolution register is 8 bits wide, so a single data byte is written
+     * after the register pointer.
      * @param setting the desired measurement resolution option
      * @return an error code
      */
@@ -200,21 +198,24 @@ public:
 
     /**
      * Set upper temperature limit
-     * @param temp the desired upper temperature limit with format as specified at page 21 of the datasheet
+     * @param temp the desired upper temperature limit in degrees Celsius, between MinTemperatureLimit and
+     * MaxTemperatureLimit
      * @return an error code
      */
     Error setUpperTemperatureLimit(float temp);
 
     /**
      * Set lower temperature limit
-     * @param temp the desired lower temperature limit with format as specified at page 21 of the datasheet
+     * @param temp the desired lower temperature limit in degrees Celsius, between MinTemperatureLimit and
+     * MaxTemperatureLimit
      * @return an error code
      */
     Error setLowerTemperatureLimit(float temp);
 
     /**
      * Set critical temperature limit
-     * @param temp the desired critical temperature limit with format as specified at page 21 of the datasheet
+     * @param temp the desired critical temperature limit in degrees Celsius, between MinTemperatureLimit and
+     * MaxTemperatureLimit
      * @return an error code
      */
     Error setCriticalTemperatureLimit(float temp);
@@ -244,17 +245,10 @@ public:
 
     /**
      * Check the Manufacturer ID register against the expected value.
-     * @return Returns true if the device is connected and responds correctly.
+     * @return Error::NONE if the device responds with the expected ID, Error::ID_READ_WAS_WRONG if it
+     * responds with another ID, or the I2C error otherwise
      */
     Error isDeviceConnected();
-
-    /**
-     * Getter function
-     * @return the I2C_USER_ADDRESS private variable
-     */
-    inline uint8_t getI2CUserAddress() const {
-        return I2cUserAddress;
-    }
 
 private:
 /**
@@ -338,11 +332,6 @@ private:
     static constexpr uint8_t IrqClear = 0x20;
 
     /**
-     * User defined I2C address bits A2-A1-A0, see datasheet for acceptable values
-     */
-    const uint8_t I2cUserAddress;
-
-    /**
      * Configuration masks
      */
     enum class Mask : uint16_t {
@@ -356,7 +345,6 @@ private:
         RES_MASK = 0x00FCu,
         THYST_MASK = 0xF9FFu,
         SHDN_MASK = 0xFEFFu,
-        TUPPER_TLOWER_TCRIT_MASK = 0x1FFCu,
         CLEAR_MASK = 0x0000u
     };
 
@@ -381,15 +369,24 @@ private:
     static constexpr uint8_t ManufacturerID = 0x54u;
 
     /**
-     * Left shift that drops the three alert flags (bits 15-13) of a temperature register and moves its sign bit to bit 15.
+     * Bits of a temperature register that hold the temperature, without the sign bit and the three alert flags.
      */
-    static constexpr uint8_t TemperatureSignShift = 3;
+    static constexpr uint16_t TemperatureValueMask = 0x0FFF;
 
     /**
-     * Counts per degree Celsius once a temperature register is shifted by TemperatureSignShift: 16 counts in the
-     * register (1/16 degree steps) times 2^3 from the shift.
+     * Sign bit of a temperature register. The temperature is in two's complement, so this bit counts as -0x1000.
      */
-    static constexpr float TemperatureCountsPerDegree = 128.0f;
+    static constexpr uint16_t TemperatureSignBit = 0x1000;
+
+    /**
+     * Counts per degree Celsius of a temperature register, which has a resolution of 1/16 degrees.
+     */
+    static constexpr float TemperatureCountsPerDegree = 16.0f;
+
+    /**
+     * Bits of a limit register that hold the sign and the temperature limit (bits 12-2).
+     */
+    static constexpr uint16_t TemperatureLimitMask = 0x1FFC;
 
     /**
      * Steps per degree Celsius of the temperature limit registers, which have a resolution of 0.25 degrees.
@@ -421,11 +418,6 @@ private:
      * Peripheral_Definitions.hpp.
      **/
     static constexpr auto PeripheralNumber = static_cast<HAL_I2C::PeripheralNumber>(MCP9808_TWI_PORT);
-
-    /**
-     * High Speed Two-Wired Interface transaction error
-     */
-    TWIHS_ERROR error;
 
     /**
      * Enter/exit low power mode (SHDN - shutdown mode)
@@ -495,7 +487,7 @@ private:
      * Used only for reading from a register, not for changing a setting
      * @param address the address of the register to read
      * @param readBuffer filled with the two octets of the register, most significant first. The resolution register
-     * has only one octet, so for it the second one is set to 0.
+     * has only one octet, which is placed second, with the first one set to 0.
      * @return Error if the I2C communication fails or data received is unprecedented.
      */
     Error writeRead(Register address, etl::span<uint8_t, 2> readBuffer);
@@ -512,12 +504,12 @@ private:
      * Safely change a setting on the register
      * This is the recommended function to use when changing settings,
      * and is used in all public functions that change settings.
+     * Nothing is written if the register already holds the requested value.
      *
      * @param address the address of the desired register
      * @param mask the appropriate bitmask to access the particular
      * setting bit or group of bits
      * @param setting the new value of the setting to be changed
-     * (also found in mcp9808-constants.hpp)
      * @return an error code
      */
     Error setRegister(Register address, Mask mask, uint16_t setting);
@@ -540,6 +532,10 @@ private:
      * Converts floating point number to the binary representation
      * specified at page 22 of the datasheet. Values between two 0.25 degree steps are rounded towards zero.
      *
+     * None of the steps can overflow: setTemperatureLimit only accepts limits from -40 to 125 degrees, so there are
+     * between -160 and 500 steps of 0.25 degrees, which fit in an int16_t. The shift is done in a 32-bit int, and
+     * TemperatureLimitMask then keeps only the bits of the register.
+     *
      * @param value the floating point number to be converted
      * @return the binary representation
      */
@@ -549,7 +545,7 @@ private:
      * Write a temperature limit to the TUPPER, TLOWER or TCRIT register.
      * @param reg the limit register to write
      * @param temp the desired limit in Celsius, within [MinTemperatureLimit, MaxTemperatureLimit]
-     * @return INVALID_PARAMS if temp is out of range, otherwise an error code
+     * @return INVALID_PARAMS if temp is out of range or NaN, otherwise an error code
      */
     Error setTemperatureLimit(Register reg, float temp);
 
@@ -562,7 +558,7 @@ private:
     etl::expected<float, MCP9808::Error> getTemperature(Register reg);
 
     /**
-     * Wrapper function for converting the I2C error to LM75 enum class error
+     * Wrapper function for converting the I2C error to MCP9808 enum class error
      * @param error
      * @return Error
      */

@@ -20,7 +20,8 @@ MCP9808::Error MCP9808::writeRead(Register address, etl::span<uint8_t, 2> readBu
     }
 
     if (address == Register::REG_RESOLUTION) {
-        readBuffer[1] = 0;
+        readBuffer[1] = readBuffer[0];
+        readBuffer[0] = 0;
     }
     return Error::NONE;
 }
@@ -46,6 +47,10 @@ MCP9808::Error MCP9808::setRegister(Register address, Mask mask, uint16_t settin
 
     const uint16_t Previous = combineBytes(currentValue);
     const uint16_t NewSetting = (static_cast<uint16_t>(mask) & Previous) | setting;
+
+    if (NewSetting == Previous) {
+        return Error::NONE;
+    }
 
     return writeRegisterValue(address, NewSetting);
 }
@@ -102,8 +107,11 @@ uint16_t MCP9808::combineBytes(etl::span<const uint8_t, 2> bytes) {
 }
 
 float MCP9808::convertToCelsius(uint16_t registerValue) {
-    const auto SignedCounts = static_cast<int16_t>(registerValue << TemperatureSignShift);
-    return static_cast<float>(SignedCounts) / TemperatureCountsPerDegree;
+    int32_t signedCounts = registerValue & TemperatureValueMask;
+    if ((registerValue & TemperatureSignBit) != 0) {
+        signedCounts -= TemperatureSignBit;
+    }
+    return static_cast<float>(signedCounts) / TemperatureCountsPerDegree;
 }
 
 etl::expected<float, MCP9808::Error> MCP9808::getCriticalTemperatureLimit() {
@@ -124,7 +132,7 @@ MCP9808::Error MCP9808::isDeviceConnected() {
         return error;
     }
 
-    const uint16_t ReadValue = combineBytes(registerBytes);
+    const auto ReadValue = combineBytes(registerBytes);
 
     if (ReadValue == ManufacturerID) {
         return Error::NONE;
@@ -133,7 +141,7 @@ MCP9808::Error MCP9808::isDeviceConnected() {
 }
 
 MCP9808::Error MCP9808::setTemperatureLimit(Register reg, float temp) {
-    if (temp < MinTemperatureLimit || temp > MaxTemperatureLimit) {
+    if (not (temp >= MinTemperatureLimit && temp <= MaxTemperatureLimit)) {
         return Error::INVALID_PARAMS;
     }
     return setRegister(reg, Mask::CLEAR_MASK, floatToCustomFormat(temp));
@@ -200,9 +208,8 @@ MCP9808::Error MCP9808::setAlertModeInterrupt() {
 }
 
 uint16_t MCP9808::floatToCustomFormat(float value) {
-    constexpr auto TempRegisterMask = static_cast<std::underlying_type_t<Mask>>(Mask::TUPPER_TLOWER_TCRIT_MASK);
     const auto LimitSteps = static_cast<int16_t>(value * LimitStepsPerDegree);
-    return (static_cast<uint16_t>(LimitSteps) << LimitShift) & TempRegisterMask;
+    return (static_cast<uint16_t>(LimitSteps) << LimitShift) & TemperatureLimitMask;
 }
 
 MCP9808::Error MCP9808::convertI2cError(HAL_I2C::I2CError error) {
