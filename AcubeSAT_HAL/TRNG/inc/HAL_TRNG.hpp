@@ -2,19 +2,22 @@
 
 #include <cstdint>
 #include <etl/expected.h>
-#include "device.h"
 
 /**
  * @brief Non-blocking driver for the True Random Number Generator (datasheet Section 55).
  *
- * See HAL_TRNG_Helpers.hpp for blocking versions.
+ * None of these functions wait. After start(), the caller must wait WarmUpTimeMs
+ * before using values.
  */
 namespace HAL_TRNG {
     /**
      * @brief Errors reported by the driver.
      */
     enum class Error : uint8_t {
-        NOT_READY, /**< No new value is available yet, or the TRNG is stopped. */
+        /**
+         * No new value is available yet, or the TRNG is stopped.
+         */
+        NOT_READY,
     };
 
     /**
@@ -22,11 +25,6 @@ namespace HAL_TRNG {
      * (TRNGWUP, datasheet Section 57.13.1.15). The driver does not enforce it.
      */
     inline constexpr uint32_t WarmUpTimeMs = 100;
-
-    /**
-     * The TRNG clock bit in PMC_PCER1 and PMC_PCDR1, which cover peripheral IDs 32-63.
-     */
-    inline constexpr uint32_t PmcClockMask = 1U << (ID_TRNG - 32U);
 
     /**
      * @brief Enable the TRNG peripheral clock and start the generator.

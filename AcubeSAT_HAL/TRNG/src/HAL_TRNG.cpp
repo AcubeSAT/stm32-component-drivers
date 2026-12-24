@@ -1,7 +1,10 @@
 #include "HAL_TRNG.hpp"
 #include <etl/optional.h>
+#include "device.h"
 
 namespace HAL_TRNG {
+    static constexpr uint32_t PmcClockMask = 1U << (ID_TRNG - 32U);
+
     static etl::optional<uint32_t> pendingValue;
 
     void start() {
