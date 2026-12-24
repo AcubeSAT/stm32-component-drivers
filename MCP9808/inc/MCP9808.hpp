@@ -222,7 +222,8 @@ public:
 
     /**
     * Get the current ambient temperature (in Celsius)
-    * @return the current ambient temperature or an error
+    * @return the current ambient temperature, Error::INVALID_READ if it is outside the operating range of the
+    * sensor (see getTemperature(Register)), or the I2C error
     */
     etl::expected<float, Error> getTemperature();
     /**
@@ -414,6 +415,14 @@ private:
     static constexpr float MaxTemperatureLimit = 125.0f;
 
     /**
+     * Tolerance past MinTemperatureLimit and MaxTemperatureLimit for a read temperature to still be accepted.
+     * At coarser resolutions the sensor zeroes the low bits, so a reading can be up to one step below the real
+     * temperature. This is one step of the coarsest resolution (0.5 degrees Celsius), so readings at the edges of
+     * the range are kept whatever resolution is set, without the driver tracking it.
+     */
+    static constexpr float TemperatureReadMargin = 0.5f;
+
+    /**
      * TWIHS peripheral the sensor is connected to, selected by MCP9808_TWI_PORT in each platform's
      * Peripheral_Definitions.hpp.
      **/
@@ -552,8 +561,13 @@ private:
 
     /**
      * Reads the temperature from TEMP, TUPPER, TLOWER and TCRIT registers.
+     *
+     * The register can hold -256 to +255.9375 degrees Celsius, but the sensor only operates between
+     * MinTemperatureLimit and MaxTemperatureLimit, and the limit registers are only written within that range.
+     * A value outside it, widened by TemperatureReadMargin on each side, means the read was corrupted, so it is
+     * rejected. This does not catch every corruption: 0xFFFF reads as -0.0625 and 0x0000 as 0 degrees Celsius.
      * @param reg the register to read
-     * @return the temperature stored in the register
+     * @return the temperature stored in the register, Error::INVALID_READ if it is out of range, or the I2C error
      */
     etl::expected<float, MCP9808::Error> getTemperature(Register reg);
 

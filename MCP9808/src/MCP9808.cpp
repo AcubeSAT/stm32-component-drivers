@@ -99,7 +99,12 @@ etl::expected<float, MCP9808::Error> MCP9808::getTemperature(Register reg) {
         return etl::unexpected(error);
     }
 
-    return convertToCelsius(combineBytes(registerBytes));
+    const auto Temperature = convertToCelsius(combineBytes(registerBytes));
+    if (not (Temperature >= MinTemperatureLimit - TemperatureReadMargin &&
+             Temperature <= MaxTemperatureLimit + TemperatureReadMargin)) {
+        return etl::unexpected(Error::INVALID_READ);
+    }
+    return Temperature;
 }
 
 uint16_t MCP9808::combineBytes(etl::span<const uint8_t, 2> bytes) {
