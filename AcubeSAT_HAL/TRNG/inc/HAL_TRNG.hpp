@@ -4,10 +4,12 @@
 #include <etl/expected.h>
 
 /**
- * @brief Non-blocking driver for the True Random Number Generator (datasheet Section 55).
+ * @brief Non-blocking driver for the True Random Number Generator.
  *
- * None of these functions wait. After start(), the caller must wait WarmUpTimeMs
- * before using values.
+ * Section numbers refer to the SAM E70/S70/V70/V71 datasheet DS60001527J (Rev. J, 02/2026),
+ * where the TRNG is described in Section 55.
+ *
+ * After start(), the caller must wait WarmUpTimeMs before using values.
  */
 namespace HAL_TRNG {
     /**
@@ -22,7 +24,8 @@ namespace HAL_TRNG {
 
     /**
      * Minimum time the TRNG must be enabled before its output is used
-     * (TRNGWUP, datasheet Section 57.13.1.15). The driver does not enforce it.
+     * (TRNGWUP, Section 57.13.1.15 for the V70/V71). The driver does not enforce it.
+     * The note in Section 55.5 points to 58.13.1.16 and 59.13.1.16, which is wrong.
      */
     inline constexpr uint32_t WarmUpTimeMs = 100;
 
