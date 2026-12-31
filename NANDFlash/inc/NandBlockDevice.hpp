@@ -21,11 +21,13 @@ enum class BlockDeviceError : uint8_t {
     MISMATCHED_BUS_DELEGATES,  /*!< Only one of lockBus/unlockBus is bound */
     OUT_OF_BOUNDS,             /*!< Die index exceeds the configured geometry */
     INVALID_PARAMETER,         /*!< Block index, offset, size or alignment outside the geometry (page/block operations) */
-    DRIVER_ERROR,              /*!< An underlying MT29F management operation (initialize/reset/bad block lookup) failed */
-    IO,                        /*!< Driver fault that changed nothing on the chip */
+    DRIVER_ERROR,              /*!< The MT29F driver failed for a reason other than a timeout, a refused write or a failed die */
+    IO,                        /*!< An operation timed out on a die that answers the reset or a write was refused as write protected */
     BAD_BLOCK,                 /*!< Program/erase failed or timed out after confirm or erase of a known bad block */
     UNCORRECTABLE,             /*!< The page failed ECC correction  */
     INCOMPATIBLE_LAYOUT,       /*!< The page has a valid spare area layout version of another ECC version */
+    DIE_UNRESPONSIVE,          /*!< A die was not ready after a reset */
+    DEVICE_ID_MISMATCH,        /*!< A die was ready after a reset but answered with another device ID */
 };
 
 /**
@@ -57,10 +59,9 @@ using BusLockDelegate = etl::delegate<void()>;
  *            then 4 bytes programmed 0xFF)
  *          - columns 8201-8535: 335B BCH parity
  *
- *          A driver fault that changed nothing on the chip (for example a
- *          chip that is still busy before the command or a read that timed
- *          out) is handled here. The die is
- *          reseted and the operation is repeated once.
+ *          The MT29F driver makes every die reset after a fault. This
+ *          class decides about the block: a read that timed out is repeated
+ *          once and a block that failed a program or an erase is marked bad.
  *
  * @note Thread Safety:
  *       - Bus locking is injected via lock/unlock delegates in the constructor
@@ -114,7 +115,10 @@ public:
      * @return Success (empty expected) or specific error code
      * @retval BlockDeviceError::INVALID_DIE_COUNT DieConfiguration span not 1..MaxDieCount
      * @retval BlockDeviceError::MISMATCHED_BUS_DELEGATES Only one bus delegate is bound
-     * @retval BlockDeviceError::DRIVER_ERROR A die failed to initialize
+     * @retval BlockDeviceError::IO The parameter page read of a die timed out
+     * @retval BlockDeviceError::DRIVER_ERROR A die failed to initialize for another reason
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> initialize();
 
@@ -126,8 +130,8 @@ public:
      *
      * @return Success (empty expected) or specific error code
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
-     * @retval BlockDeviceError::DRIVER_ERROR A die did not come back from the reset or
-     *         answered with a wrong device ID
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> resetDies();
 
@@ -158,8 +162,9 @@ public:
      *
      * @retval BlockDeviceError::NOT_INITIALIZED initialize() has not succeeded
      * @retval BlockDeviceError::INVALID_PARAMETER Bounds/alignment violated
-     * @retval BlockDeviceError::IO Driver read failure that remained after a die reset and one retry
-     * @retval BlockDeviceError::DRIVER_ERROR The die could not be reset after a driver fault
+     * @retval BlockDeviceError::IO A page read timed out twice in a row on a die that answers the reset
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
      * @retval BlockDeviceError::UNCORRECTABLE A page failed ECC correction
      * @retval BlockDeviceError::INCOMPATIBLE_LAYOUT A page carries a valid spare area layout version 
      *         of another ECC version
@@ -179,9 +184,10 @@ public:
      *         failed to program / timed out after confirm on a die that
      *         answers the reset
      * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
-     *         the failed block could not be marked as bad or the die could
-     *         not be reset after a driver fault or a timeout
-     * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
+     *         the failed block could not be marked as bad
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
+     * @retval BlockDeviceError::IO The die refused the write as write protected
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> programPages(uint32_t block, size_t offset, etl::span<const uint8_t> data);
 
@@ -195,9 +201,10 @@ public:
      * @retval BlockDeviceError::BAD_BLOCK Block is known as bad or the erase
      *         failed / timed out after confirm on a die that answers the reset
      * @retval BlockDeviceError::DRIVER_ERROR The bad block lookup failed or
-     *         the failed block could not be marked as bad or the die could
-     *         not be reset after a driver fault or a timeout
-     * @retval BlockDeviceError::IO Other driver failure that remained after a die reset and one retry
+     *         the failed block could not be marked as bad
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
+     * @retval BlockDeviceError::IO The die refused the write as write protected
      */
     [[nodiscard]] etl::expected<void, BlockDeviceError> eraseBlock(uint32_t block);
 
@@ -225,13 +232,12 @@ public:
     [[nodiscard]] etl::expected<uint32_t, BlockDeviceError> countBadBlocks(size_t dieIndex) const;
 
     /**
-     * @brief Number of die resets made after a driver fault since construction.
+     * @brief Get the number of resets the die drivers made because of a fault since construction.
      *
-     * @details Resets made by resetDies() are not counted.
+     * @details The sum of MT29F::getFaultResetCount() over the dies. Resets
+     *          made by resetDies() are not counted.
      */
-    [[nodiscard]] uint32_t getFaultResetCount() const {
-        return faultResetCount;
-    }
+    [[nodiscard]] uint32_t getFaultResetCount() const;
 
     /**
      * @brief Name of a BlockDeviceError, for log output.
@@ -325,23 +331,73 @@ private:
     [[nodiscard]] static bool isBlockFailure(NANDErrorCode error);
 
     /**
-     * @brief Reset one die after a driver fault or a timeout and count the reset.
+     * @brief Convert an error of the MT29F driver to the block device's error.
      *
-     * @details After a timeout the reset also tells a failed block (the die
-     *          answers) from a failed die (it does not).
+     * @details Every driver error has one meaning here, whichever call returned it.
      *
-     * @param die The die whose operation failed
+     * @param error The error of the failed driver call
      *
-     * @retval BlockDeviceError::DRIVER_ERROR The die did not come back from the reset
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE For DEVICE_UNRESPONSIVE
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH For DEVICE_ID_MISMATCH
+     * @retval BlockDeviceError::IO For TIMEOUT and WRITE_PROTECTED
+     * @retval BlockDeviceError::DRIVER_ERROR For every other error
      */
-    [[nodiscard]] etl::expected<void, BlockDeviceError> resetDieAfterFault(MT29F& die);
+    [[nodiscard]] static BlockDeviceError toBlockDeviceError(NANDErrorCode error);
+
+    /**
+     * @brief Map the error of a failed program or erase and give up the block if the block failed.
+     *
+     * @details A block is marked bad only when the die is healthy: after a
+     *          timeout the driver has already reset the die and reports a die
+     *          that did not come back with its own error. There is no second
+     *          attempt, because the block may be partly written.
+     *
+     * @param die The die that holds the block
+     * @param localBlock Block index inside the die
+     * @param error The error of the failed program or erase
+     *
+     * @retval BlockDeviceError::BAD_BLOCK The block failed and is now marked bad
+     * @retval BlockDeviceError::DRIVER_ERROR The block failed and could not be marked bad
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE The die failed, the block is not marked
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH The die failed, the block is not marked
+     * @retval BlockDeviceError::IO The die refused the write as write protected, the block is not marked
+     */
+    [[nodiscard]] static BlockDeviceError handleOperationFailure(MT29F& die, uint16_t localBlock, NANDErrorCode error);
+
+    /**
+     * @brief Refuse a program or an erase of a block that is marked bad.
+     *
+     * @param block Logical block < getBlockCount()
+     *
+     * @retval BlockDeviceError::BAD_BLOCK The block is marked bad
+     * @retval BlockDeviceError::NOT_INITIALIZED As isBlockBad()
+     * @retval BlockDeviceError::INVALID_PARAMETER As isBlockBad()
+     * @retval BlockDeviceError::DRIVER_ERROR As isBlockBad()
+     */
+    [[nodiscard]] etl::expected<void, BlockDeviceError> ensureBlockIsGood(uint32_t block) const;
+
+    /**
+     * @brief Transfer one page into pageData and readSpare without ECC.
+     *
+     * @details Holds the bus lock. A transfer that timed out is tried once
+     *          more (the driver has already reset the die).
+     *
+     * @param die The die that holds the page
+     * @param address Address of the page within the die
+     * @param[out] pageData The data area
+     *
+     * @retval BlockDeviceError::IO The transfer timed out again
+     * @retval BlockDeviceError::DIE_UNRESPONSIVE A die was not ready after a reset
+     * @retval BlockDeviceError::DEVICE_ID_MISMATCH A die answered a reset with another device ID
+     */
+    [[nodiscard]] etl::expected<void, BlockDeviceError> transferPageFromDie(MT29F& die, const MT29F::NANDAddress& address,
+                                                                            etl::span<uint8_t, PageSize> pageData);
 
     /* ============= State ============= */
 
     etl::vector<MT29F, MaxDieCount> dies;               /*!< One driver per DieConfiguration */
     const bool hasMismatchedBusDelegates;               /*!< Only one of lockBus/unlockBus was bound at construction */
     bool isInitialized = false;
-    uint32_t faultResetCount = 0U;                      /*!< Die resets made after a driver fault */
 
     const BusLockDelegate lockBus;   /*!< Acquires the shared bus lock */
     const BusLockDelegate unlockBus; /*!< Releases the shared bus lock */

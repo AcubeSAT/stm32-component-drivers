@@ -40,6 +40,10 @@ etl::expected<void, NANDErrorCode> MT29F::scanFactoryBadBlocks(uint8_t lun) {
                 readSucceeded = true;
                 break;
             }
+
+            if (isDeviceFailure(readResult.error())) {
+                return etl::unexpected(readResult.error());
+            }
         }
 
         if (not readSucceeded) {
@@ -127,7 +131,7 @@ etl::expected<void, NANDErrorCode> MT29F::executeReadCommandSequence(const NANDA
     
     busyWaitNanoseconds(TwbNs);
 
-    if (auto waitResult = waitForReady(TimeoutReadUs); not waitResult.has_value()) {
+    if (auto waitResult = waitForReadyOrReset(TimeoutReadUs); not waitResult.has_value()) {
         return waitResult;
     }
     
@@ -155,14 +159,6 @@ void MT29F::readDeviceID(etl::span<uint8_t, 5> id) {
     }
     
     busyWaitNanoseconds(TrhwNs);
-}
-
-bool MT29F::hasExpectedDeviceId() {
-    etl::array<uint8_t, 5> deviceId;
-
-    readDeviceID(deviceId);
-
-    return etl::equal(ExpectedDeviceId.begin(), ExpectedDeviceId.end(), deviceId.begin());
 }
 
 void MT29F::readONFISignature(etl::span<uint8_t, 4> signature) {
@@ -222,7 +218,7 @@ etl::expected<void, NANDErrorCode> MT29F::validateDeviceParameters() {
     
     busyWaitNanoseconds(TwhrNs);
 
-    if (auto waitResult = waitForReady(TimeoutReadUs); not waitResult.has_value()) {
+    if (auto waitResult = waitForReadyOrReset(TimeoutReadUs); not waitResult.has_value()) {
         return waitResult;
     }
 
@@ -334,11 +330,11 @@ uint8_t MT29F::readStatusRegister() {
 }
 
 etl::expected<void, NANDErrorCode> MT29F::ensureDeviceReady() {
-    if (not isReady(readStatusRegister())) {
-        return etl::unexpected(NANDErrorCode::DEVICE_BUSY);
+    if (isReady(readStatusRegister())) {
+        return {};
     }
 
-    return {};
+    return resetAfterFault();
 }
 
 etl::expected<void, NANDErrorCode> MT29F::verifyWriteEnabled() {
@@ -397,6 +393,26 @@ etl::expected<void, NANDErrorCode> MT29F::waitForReady(uint32_t timeoutUs) {
     }
 }
 
+etl::expected<void, NANDErrorCode> MT29F::waitForReadyOrReset(uint32_t timeoutUs) {
+    const auto waitResult = waitForReady(timeoutUs);
+
+    if (waitResult.has_value()) {
+        return {};
+    }
+
+    if (const auto resetResult = resetAfterFault(); not resetResult.has_value()) {
+        return resetResult;
+    }
+
+    return waitResult;
+}
+
+etl::expected<void, NANDErrorCode> MT29F::resetAfterFault() {
+    faultResetCount++;
+
+    return reset();
+}
+
 
 /* ============= Timing Utilities ============= */
 
@@ -441,12 +457,8 @@ etl::expected<void, NANDErrorCode> MT29F::initialize() {
     }
 
     if (auto resetResult = reset(); not resetResult.has_value()) {
-        LOG_ERROR << "NAND: Reset failed";
+        LOG_ERROR << ((resetResult.error() == NANDErrorCode::DEVICE_ID_MISMATCH) ? "NAND: Device ID mismatch" : "NAND: Reset failed");
         return resetResult;
-    }
-
-    if (not hasExpectedDeviceId()) {
-        LOG_ERROR << "NAND: Device ID mismatch";
     }
 
     constexpr etl::array<uint8_t, 4> ExpectedOnfi { 'O', 'N', 'F', 'I' };
@@ -478,7 +490,15 @@ etl::expected<void, NANDErrorCode> MT29F::reset() {
     busyWaitNanoseconds(TwbNs);
 
     if (auto waitResult = waitForReady(TimeoutResetUs); not waitResult.has_value()) {
-        return waitResult;
+        return etl::unexpected(NANDErrorCode::DEVICE_UNRESPONSIVE);
+    }
+
+    etl::array<uint8_t, 5> deviceId {};
+
+    readDeviceID(deviceId);
+
+    if (not etl::equal(ExpectedDeviceId.begin(), ExpectedDeviceId.end(), deviceId.begin())) {
+        return etl::unexpected(NANDErrorCode::DEVICE_ID_MISMATCH);
     }
 
     return {};
@@ -569,7 +589,7 @@ etl::expected<void, NANDErrorCode> MT29F::programPage(const NANDAddress& address
 
         busyWaitNanoseconds(TwbNs);
 
-        if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
+        if (auto waitResult = waitForReadyOrReset(TimeoutProgramUs); not waitResult.has_value()) {
             return waitResult;
         }
     }
@@ -668,7 +688,7 @@ etl::expected<void, NANDErrorCode> MT29F::programPageWithSpare(const NANDAddress
 
         busyWaitNanoseconds(TwbNs);
 
-        if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
+        if (auto waitResult = waitForReadyOrReset(TimeoutProgramUs); not waitResult.has_value()) {
             return waitResult;
         }
     }
@@ -714,7 +734,7 @@ etl::expected<void, NANDErrorCode> MT29F::eraseBlock(uint16_t block, uint8_t lun
 
         busyWaitNanoseconds(TwbNs);
 
-        if (auto waitResult = waitForReady(TimeoutEraseUs); not waitResult.has_value()) {
+        if (auto waitResult = waitForReadyOrReset(TimeoutEraseUs); not waitResult.has_value()) {
             return waitResult;
         }
     }
@@ -789,7 +809,7 @@ etl::expected<void, NANDErrorCode> MT29F::eraseBlockMultiPlane(uint16_t block0, 
 
         busyWaitNanoseconds(TwbNs);
 
-        if (auto waitResult = waitForReady(TimeoutEraseUs); not waitResult.has_value()) {
+        if (auto waitResult = waitForReadyOrReset(TimeoutEraseUs); not waitResult.has_value()) {
             return waitResult;
         }
     }
@@ -844,7 +864,7 @@ etl::expected<void, NANDErrorCode> MT29F::copybackRead(const NANDAddress& source
 
     busyWaitNanoseconds(TwbNs);
 
-    if (auto waitResult = waitForReady(TimeoutReadUs); not waitResult.has_value()) {
+    if (auto waitResult = waitForReadyOrReset(TimeoutReadUs); not waitResult.has_value()) {
         return waitResult;
     }
 
@@ -884,7 +904,7 @@ etl::expected<void, NANDErrorCode> MT29F::copybackProgram(const NANDAddress& des
 
         busyWaitNanoseconds(TwbNs);
 
-        if (auto waitResult = waitForReady(TimeoutProgramUs); not waitResult.has_value()) {
+        if (auto waitResult = waitForReadyOrReset(TimeoutProgramUs); not waitResult.has_value()) {
             return waitResult;
         }
     }

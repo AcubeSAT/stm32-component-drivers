@@ -24,6 +24,10 @@ etl::string_view NandBlockDevice::toString(BlockDeviceError error) {
             return "UNCORRECTABLE";
         case BlockDeviceError::INCOMPATIBLE_LAYOUT:
             return "INCOMPATIBLE_LAYOUT";
+        case BlockDeviceError::DIE_UNRESPONSIVE:
+            return "DIE_UNRESPONSIVE";
+        case BlockDeviceError::DEVICE_ID_MISMATCH:
+            return "DEVICE_ID_MISMATCH";
         default:
             return "UNKNOWN";
     }
@@ -64,7 +68,7 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::initialize() {
 
         if (const auto initializeResult = die.initialize();
             (not initializeResult.has_value()) and (initializeResult.error() != NANDErrorCode::ALREADY_INITIALIZED)) {
-            return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+            return etl::unexpected(toBlockDeviceError(initializeResult.error()));
         }
     }
 
@@ -82,11 +86,7 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::resetDies() {
         BusGuard lock{*this};
 
         if (const auto resetResult = die.reset(); not resetResult.has_value()) {
-            return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
-        }
-
-        if (not die.hasExpectedDeviceId()) {
-            return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+            return etl::unexpected(toBlockDeviceError(resetResult.error()));
         }
     }
 
@@ -99,11 +99,42 @@ bool NandBlockDevice::isBlockFailure(NANDErrorCode error) {
            or (error == NANDErrorCode::TIMEOUT);
 }
 
-etl::expected<void, BlockDeviceError> NandBlockDevice::resetDieAfterFault(MT29F& die) {
-    faultResetCount++;
+BlockDeviceError NandBlockDevice::toBlockDeviceError(NANDErrorCode error) {
+    switch (error) {
+        case NANDErrorCode::DEVICE_UNRESPONSIVE:
+            return BlockDeviceError::DIE_UNRESPONSIVE;
+        case NANDErrorCode::DEVICE_ID_MISMATCH:
+            return BlockDeviceError::DEVICE_ID_MISMATCH;
+        case NANDErrorCode::TIMEOUT:
+            [[fallthrough]];
+        case NANDErrorCode::WRITE_PROTECTED:
+            return BlockDeviceError::IO;
+        default:
+            return BlockDeviceError::DRIVER_ERROR;
+    }
+}
 
-    if (const auto resetResult = die.reset(); not resetResult.has_value()) {
-        return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
+BlockDeviceError NandBlockDevice::handleOperationFailure(MT29F& die, uint16_t localBlock, NANDErrorCode error) {
+    if (isBlockFailure(error)) {
+        if (const auto markResult = die.markBadBlock(localBlock); not markResult.has_value()) {
+            return BlockDeviceError::DRIVER_ERROR;
+        }
+
+        return BlockDeviceError::BAD_BLOCK;
+    }
+
+    return toBlockDeviceError(error);
+}
+
+etl::expected<void, BlockDeviceError> NandBlockDevice::ensureBlockIsGood(uint32_t block) const {
+    const auto badBlockResult = isBlockBad(block);
+
+    if (not badBlockResult.has_value()) {
+        return etl::unexpected(badBlockResult.error());
+    }
+
+    if (badBlockResult.value()) {
+        return etl::unexpected(BlockDeviceError::BAD_BLOCK);
     }
 
     return {};
@@ -153,8 +184,35 @@ etl::expected<uint32_t, BlockDeviceError> NandBlockDevice::countBadBlocks(size_t
     return count;
 }
 
+uint32_t NandBlockDevice::getFaultResetCount() const {
+    uint32_t count = 0U;
+
+    for (const MT29F& die : dies) {
+        count += die.getFaultResetCount();
+    }
+
+    return count;
+}
+
 
 /* ============= Page / block operations ============= */
+
+etl::expected<void, BlockDeviceError> NandBlockDevice::transferPageFromDie(MT29F& die, const MT29F::NANDAddress& address,
+                                                                           etl::span<uint8_t, PageSize> pageData) {
+    BusGuard lock{*this};
+
+    auto readResult = die.readPageWithSpare(address, pageData, readSpare);
+
+    if ((not readResult.has_value()) and (readResult.error() == NANDErrorCode::TIMEOUT)) {
+        readResult = die.readPageWithSpare(address, pageData, readSpare);
+    }
+
+    if (not readResult.has_value()) {
+        return etl::unexpected(toBlockDeviceError(readResult.error()));
+    }
+
+    return {};
+}
 
 etl::expected<void, BlockDeviceError> NandBlockDevice::readPages(uint32_t block, size_t offset, etl::span<uint8_t> buffer) {
     if (not isInitialized) {
@@ -176,18 +234,8 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::readPages(uint32_t block,
         const MT29F::NANDAddress address = makePageAddress(block, offset, pageIndex);
         const etl::span<uint8_t, PageSize> pageData = getPageSpan(buffer, pageIndex);
 
-        {
-            BusGuard lock{*this};
-
-            if (const auto readResult = targetDie.readPageWithSpare(address, pageData, readSpare); not readResult.has_value()) {
-                if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
-                    return etl::unexpected(resetResult.error());
-                }
-
-                if (const auto retryResult = targetDie.readPageWithSpare(address, pageData, readSpare); not retryResult.has_value()) {
-                    return etl::unexpected(BlockDeviceError::IO);
-                }
-            }
+        if (const auto transferResult = transferPageFromDie(targetDie, address, pageData); not transferResult.has_value()) {
+            return etl::unexpected(transferResult.error());
         }
 
         const auto correctResult = NandEcc::correct(pageData, parity, version);
@@ -216,14 +264,8 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
     MT29F& targetDie = getDie(block);
     const uint16_t localBlock = toLocalBlock(block);
 
-    const auto badBlockResult = targetDie.isBlockBad(localBlock);
-
-    if (not badBlockResult.has_value()) {
-        return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
-    }
-
-    if (badBlockResult.value()) {
-        return etl::unexpected(BlockDeviceError::BAD_BLOCK);
+    if (const auto goodBlockResult = ensureBlockIsGood(block); not goodBlockResult.has_value()) {
+        return etl::unexpected(goodBlockResult.error());
     }
 
     const etl::span<uint8_t, NandEcc::ParityBytesPerPage> parity{programSpare.data() + ParityOffset,
@@ -237,34 +279,9 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::programPages(uint32_t blo
 
         BusGuard lock{*this};
 
-        auto programResult = targetDie.programPageWithSpare(address, pageData, programSpare);
-
-        const bool isBlockUnchanged = (not programResult.has_value()) and (not isBlockFailure(programResult.error()));
-
-        if (isBlockUnchanged) {
-            if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
-                return etl::unexpected(resetResult.error());
-            }
-
-            programResult = targetDie.programPageWithSpare(address, pageData, programSpare);
-        }
-
-        if (not programResult.has_value()) {
-            if (programResult.error() == NANDErrorCode::TIMEOUT) {
-                if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
-                    return etl::unexpected(resetResult.error());
-                }
-            }
-
-            if (isBlockFailure(programResult.error())) {
-                if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
-                    return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
-                }
-
-                return etl::unexpected(BlockDeviceError::BAD_BLOCK);
-            }
-
-            return etl::unexpected(BlockDeviceError::IO);
+        if (const auto programResult = targetDie.programPageWithSpare(address, pageData, programSpare);
+            not programResult.has_value()) {
+            return etl::unexpected(handleOperationFailure(targetDie, localBlock, programResult.error()));
         }
     }
 
@@ -283,46 +300,14 @@ etl::expected<void, BlockDeviceError> NandBlockDevice::eraseBlock(uint32_t block
     MT29F& targetDie = getDie(block);
     const uint16_t localBlock = toLocalBlock(block);
 
-    const auto badBlockResult = targetDie.isBlockBad(localBlock);
-
-    if (not badBlockResult.has_value()) {
-        return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
-    }
-
-    if (badBlockResult.value()) {
-        return etl::unexpected(BlockDeviceError::BAD_BLOCK);
+    if (const auto goodBlockResult = ensureBlockIsGood(block); not goodBlockResult.has_value()) {
+        return etl::unexpected(goodBlockResult.error());
     }
 
     BusGuard lock{*this};
 
-    auto eraseResult = targetDie.eraseBlock(localBlock);
-
-    const bool isBlockUnchanged = (not eraseResult.has_value()) and (not isBlockFailure(eraseResult.error()));
-
-    if (isBlockUnchanged) {
-        if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
-            return etl::unexpected(resetResult.error());
-        }
-
-        eraseResult = targetDie.eraseBlock(localBlock);
-    }
-
-    if (not eraseResult.has_value()) {
-        if (eraseResult.error() == NANDErrorCode::TIMEOUT) {
-            if (const auto resetResult = resetDieAfterFault(targetDie); not resetResult.has_value()) {
-                return etl::unexpected(resetResult.error());
-            }
-        }
-
-        if (isBlockFailure(eraseResult.error())) {
-            if (const auto markResult = targetDie.markBadBlock(localBlock); not markResult.has_value()) {
-                return etl::unexpected(BlockDeviceError::DRIVER_ERROR);
-            }
-
-            return etl::unexpected(BlockDeviceError::BAD_BLOCK);
-        }
-
-        return etl::unexpected(BlockDeviceError::IO);
+    if (const auto eraseResult = targetDie.eraseBlock(localBlock); not eraseResult.has_value()) {
+        return etl::unexpected(handleOperationFailure(targetDie, localBlock, eraseResult.error()));
     }
 
     return {};

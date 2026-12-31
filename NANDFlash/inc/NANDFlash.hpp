@@ -12,10 +12,9 @@
  * @brief Error codes for NAND flash operations.
  */
 enum class NANDErrorCode : uint8_t {
-    TIMEOUT = 1U,           /*!< Device not ready within the time limit. After a read or reset nothing changed,
-                                 after a program or erase the page or block state is unknown */
+    TIMEOUT = 1U,           /*!< Operation not finished within the time limit, the device answered the reset that
+                                 followed. After a program or erase the page or block state is unknown */
     ADDRESS_OUT_OF_BOUNDS,  /*!< LUN, block, page, or column address exceeds device limits */
-    DEVICE_BUSY,            /*!< Device busy (RDY=0 or ARDY=0) */
     PROGRAM_FAILED,         /*!< Program operation failed (FAIL bit set in status) */
     ERASE_FAILED,           /*!< Erase operation failed (FAIL bit set in status) */
     WRITE_PROTECTED,        /*!< Device is write-protected (WP# asserted or status WP bit clear) */
@@ -26,6 +25,8 @@ enum class NANDErrorCode : uint8_t {
     PLANE_MISMATCH,         /*!< Blocks not in different planes (multi-plane erase requires one even + one odd block) */
     ALREADY_INITIALIZED,    /*!< Driver already initialized (initialize() called twice) */
     BLOCK_MARKER_READ_FAILED, /*!< Factory scan could not read a block's marker after all the retries */
+    DEVICE_UNRESPONSIVE,    /*!< Device not ready after a RESET command */
+    DEVICE_ID_MISMATCH,     /*!< Device ready after a RESET command but READ ID returned another device ID */
 };
 
 /**
@@ -119,14 +120,16 @@ public:
      *
      * @return Success (empty expected) or specific error code
      * @retval NANDErrorCode::ALREADY_INITIALIZED Driver already initialized
-     * @retval NANDErrorCode::TIMEOUT Device not responding
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after a reset
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered a reset with another device ID
+     * @retval NANDErrorCode::TIMEOUT Parameter page read not finished in time
      * @retval NANDErrorCode::BLOCK_MARKER_READ_FAILED The factory bad block
      *         scan could not read a marker
      *
-     * @note Parameter page and device ID validations are non-fatal. If all three ONFI 
-     *       parameter page copies or the ID fail validation (e.g. due to bit flips),
-     *       the driver continues with the hardcoded geometry values for the MT29F64G08AFAAAWP
-     *       and assumes the device is ONFI compliant.
+     * @note The parameter page validation is non fatal. If all three ONFI parameter page
+     *       copies fail validation (e.g. due to bit flips), the driver continues with the
+     *       hardcoded geometry values for the MT29F64G08AFAAAWP and assumes the device is
+     *       ONFI compliant.
      * 
      * @note Thread Safety: Caller must hold external mutex. Device state is modified.
      *
@@ -147,11 +150,15 @@ public:
      *          Per ONFI specification, RESET must be issued to all chip enables as the
      *          first command after power-on before any other operations.
      *
+     *          When the device is ready again its ID is read, so a reset succeeds only on
+     *          a device that answers as the MT29F64G08AFAAAWP.
+     *
      * @pre Device must be powered on
      * @post Device is in known initial state (async timing mode 0)
      *
      * @return Success (empty expected) or specific error code
-     * @retval NANDErrorCode::TIMEOUT Device not responding within timeout period
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready within timeout period
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device ready but READ ID returned another device ID
      *
      * @note Thread Safety: Caller must hold external mutex. Device state is modified.
      * 
@@ -165,13 +172,17 @@ public:
     [[nodiscard]] etl::expected<void, NANDErrorCode> reset();
 
     /**
-     * @brief Read the device ID and compare it with the ID of the MT29F64G08AFAAAWP.
+     * @brief Get the number of resets the driver made because of a fault.
      *
-     * @return True if all five ID bytes match
+     * @details Counted are the reset of a device found busy before a command and the reset
+     *          after an operation that did not finish in time. Calls of reset() and
+     *          initialize() are not counted.
      *
-     * @note Thread Safety: Caller must hold external mutex.
+     * @return Number of fault resets since construction
      */
-    [[nodiscard]] bool hasExpectedDeviceId();
+    [[nodiscard]] uint32_t getFaultResetCount() const {
+        return faultResetCount;
+    }
 
 
     /* ================== Data Operations ================== */
@@ -191,8 +202,9 @@ public:
      * @retval NANDErrorCode::NOT_INITIALIZED Driver not initialized
      * @retval NANDErrorCode::INVALID_PARAMETER data.size() exceeds (TotalBytesPerPage - address.column)
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
-     * @retval NANDErrorCode::DEVICE_BUSY Device busy
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @note Thread Safety: Caller must hold external mutex for duration of read operation.
      *
@@ -216,8 +228,9 @@ public:
      * @retval NANDErrorCode::INVALID_PARAMETER data.size() exceeds (TotalBytesPerPage - address.column),
      *                                          or invalid block marker value at column 8192
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
-     * @retval NANDErrorCode::DEVICE_BUSY Device busy
      * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      * @retval NANDErrorCode::PROGRAM_FAILED Status register indicates program failure
      *
      * @warning The block marker is located at column address 8192 (BlockMarkerOffset).
@@ -254,8 +267,9 @@ public:
      * @retval NANDErrorCode::INVALID_PARAMETER Column not 0, data size not DataBytesPerPage,
      *                                          or spare size 0 or above SpareBytesPerPage
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
-     * @retval NANDErrorCode::DEVICE_BUSY Device busy
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @note Thread Safety: Caller must hold external mutex for duration of read operation.
      */
@@ -281,8 +295,9 @@ public:
      *                                          spare size 0 or above SpareBytesPerPage,
      *                                          or spare[0] not 0xFF
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address validation failed
-     * @retval NANDErrorCode::DEVICE_BUSY Device busy
      * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      * @retval NANDErrorCode::PROGRAM_FAILED Status register indicates program failure
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
@@ -303,8 +318,9 @@ public:
      * @return Success (empty expected) or specific error code
      * @retval NANDErrorCode::NOT_INITIALIZED Driver not initialized
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Block or LUN out of bounds
-     * @retval NANDErrorCode::DEVICE_BUSY Device busy
      * @retval NANDErrorCode::TIMEOUT Device did not finish the erase in time (block state unknown)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      * @retval NANDErrorCode::ERASE_FAILED Status register indicates erase failure (block marked as bad)
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
@@ -397,6 +413,8 @@ public:
      * @retval NANDErrorCode::MULTIPLANE_FAILED Erase operation failed
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Block or LUN out of range
      * @retval NANDErrorCode::TIMEOUT Device did not finish the erase in time (block state unknown)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      *
@@ -424,6 +442,8 @@ public:
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
      * @retval NANDErrorCode::COPYBACK_FAILED Programming failed
      * @retval NANDErrorCode::TIMEOUT The source read or the program did not finish in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      *
@@ -450,6 +470,8 @@ public:
      * @retval NANDErrorCode::INVALID_PARAMETER Buffer too small
      * @retval NANDErrorCode::PROGRAM_FAILED Programming failed
      * @retval NANDErrorCode::TIMEOUT The source read or the program did not finish in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @note Thread Safety: Caller must hold external mutex. Modifies device array state.
      */
@@ -593,7 +615,9 @@ private:
      * @param lun LUN number (default 0)
      *
      * @return Block marker byte (0xFF = good, 0x00 = bad) or specific error code
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      */
     [[nodiscard]] etl::expected<uint8_t, NANDErrorCode> readBlockMarker(uint16_t block, uint8_t lun = 0U);
 
@@ -602,7 +626,8 @@ private:
      *
      * @details Based on the datasheet the bad block marker is guaranteed to be stored
      *          in the first page of each block in byte 0 of the spare area.
-     *          Retries failed reads up to BlockMarkerReadRetries times.
+     *          Retries failed reads up to BlockMarkerReadRetries times. A device failure
+     *          ends the scan at once.
      *          A block whose marker still cannot be READ after all the retries is
      *          NOT marked bad. Is is considered a bus/driver fault and the block state unknown,
      *          so the scan aborts with BLOCK_MARKER_READ_FAILED and the caller
@@ -617,6 +642,8 @@ private:
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS LUN out of bounds
      * @retval NANDErrorCode::BLOCK_MARKER_READ_FAILED A marker could not be
      *         read after all the retries
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @see MT29F datasheet section "Error Management"
      */
@@ -722,6 +749,7 @@ private:
     /* ============= State Management ============= */
 
     bool isInitialized = false; /*!< Driver initialization status */
+    uint32_t faultResetCount = 0U; /*!< Resets made because of a fault */
 
 
     /* ============= Command Sequences ============= */
@@ -732,7 +760,9 @@ private:
      * @param address NAND address to read from
      *
      * @return Success (empty expected) or error code
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      */
     [[nodiscard]] etl::expected<void, NANDErrorCode> executeReadCommandSequence(const NANDAddress& address);
 
@@ -750,7 +780,9 @@ private:
      * @return Success or error code
      * @retval NANDErrorCode::NOT_INITIALIZED Driver not initialized
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @warning After this call, you must call copybackProgram() to complete
      *          the operation. Do not issue other commands in between.
@@ -778,6 +810,8 @@ private:
      * @retval NANDErrorCode::ADDRESS_OUT_OF_BOUNDS Address out of bounds
      * @retval NANDErrorCode::COPYBACK_FAILED Programming failed
      * @retval NANDErrorCode::TIMEOUT Device did not finish the program in time (page state unknown)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      *
      * @warning Same-plane constraint: source and destination blocks must
      *          both be even (plane 0) or both be odd (plane 1).
@@ -832,7 +866,9 @@ private:
      *             to not brick the device in case of a bit flip during the mission.
      *
      * @return Success (empty expected) or specific error code
-     * @retval NANDErrorCode::TIMEOUT Device not ready within timeout
+     * @retval NANDErrorCode::TIMEOUT Device did not finish the read in time
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset that follows a fault
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset that follows a fault with another device ID
      */
     [[nodiscard]] etl::expected<void, NANDErrorCode> validateDeviceParameters();
 
@@ -910,10 +946,25 @@ private:
     }
 
     /**
-     * @brief Check if device is ready for operations.
+     * @brief Check if an error means that the device itself failed and not one operation.
+     *
+     * @param error Error returned by a function of this driver
+     *
+     * @return True for DEVICE_UNRESPONSIVE and DEVICE_ID_MISMATCH
+     */
+    [[nodiscard]] static bool isDeviceFailure(NANDErrorCode error) {
+        return (error == NANDErrorCode::DEVICE_UNRESPONSIVE) or (error == NANDErrorCode::DEVICE_ID_MISMATCH);
+    }
+
+    /**
+     * @brief Make sure the device is ready for a new command.
+     *
+     * @details No operation is running when a command starts, so a device that is busy
+     *          then (RDY=0 or ARDY=0) is in an unknown state and is reset.
      *
      * @return Success (empty expected) or specific error code
-     * @retval NANDErrorCode::DEVICE_BUSY Device is busy (RDY=0 or ARDY=0)
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device busy and not ready after the reset
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device busy and answered the reset with another device ID
      */
     [[nodiscard]] etl::expected<void, NANDErrorCode> ensureDeviceReady();
 
@@ -949,6 +1000,32 @@ private:
      * @retval NANDErrorCode::TIMEOUT Device not ready within timeout period
      */
     [[nodiscard]] etl::expected<void, NANDErrorCode> waitForReady(uint32_t timeoutUs);
+
+    /**
+     * @brief Wait until an operation ends, and reset the die if it does not end in time.
+     *
+     * @details The driver never returns with a busy die. For a program or erase this is
+     *          required: the caller's WriteEnableGuard asserts WP# next and WP# may change
+     *          only while the die is ready. The result of the reset tells a failed operation
+     *          from a failed die.
+     *
+     * @param timeoutUs Timeout in microseconds
+     *
+     * @return Success or specific error code
+     * @retval NANDErrorCode::TIMEOUT Operation not finished within timeout period, the die answered the reset
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Operation not finished and the die not ready after the reset
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Operation not finished and the die answered the reset with another device ID
+     */
+    [[nodiscard]] etl::expected<void, NANDErrorCode> waitForReadyOrReset(uint32_t timeoutUs);
+
+    /**
+     * @brief Reset the device because of a fault and count the reset.
+     *
+     * @return Success (empty expected) or specific error code
+     * @retval NANDErrorCode::DEVICE_UNRESPONSIVE Device not ready after the reset
+     * @retval NANDErrorCode::DEVICE_ID_MISMATCH Device answered the reset with another device ID
+     */
+    [[nodiscard]] etl::expected<void, NANDErrorCode> resetAfterFault();
 
 
     /* ============= Timing Utilities ============= */
